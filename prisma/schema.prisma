@@ -1,0 +1,377 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+enum ChannelType {
+  TEXT
+  VOICE
+  DM
+  GROUP_DM
+}
+enum RequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+enum AssetType {
+  BANNER
+  PROFILE_FRAME
+  NAMEPLATE
+}
+
+model User {
+  id                  String   @id @default(cuid())
+  username            String   @unique
+  email               String   @unique
+  passwordHash        String
+  displayName         String?
+  bio                 String?  @db.Text
+  avatarUrl           String?
+  bannerUrl           String?
+  emailVerified       Boolean  @default(false)
+  role                UserRole @default(USER)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  emailOtp            EmailVerificationOtp?
+  loginOtp            LoginOtp?
+  actionOtps          AccountActionOtp[]
+  status              String   @default("ONLINE")
+  customStatus        String?  @db.VarChar(120)
+  lastSeenAt           DateTime?
+  sentReports          Report[] @relation("ReportAuthor")
+  receivedReports     Report[] @relation("ReportTarget")
+  reactions           MessageReaction[]
+  messageBumps        MessageBump[]
+  pinnedMessages      Message[] @relation("MessagePinner")
+  createdInvites      ServerInvite[] @relation("InviteCreator")
+  channelParticipations ChannelParticipant[]
+  ownedServers        Server[] @relation("ServerOwner")
+  memberships         ServerMember[]
+  messages            Message[]
+  mediaAssets         MediaAsset[]
+  sentRequests        FriendRequest[] @relation("RequestSender")
+  receivedRequests    FriendRequest[] @relation("RequestReceiver")
+  friendshipsA        Friendship[] @relation("FriendA")
+  friendshipsB        Friendship[] @relation("FriendB")
+  notifications       Notification[]
+  cosmeticAssignments CosmeticAssignment[]
+  blocksSent          UserBlock[] @relation("Blocker")
+  blocksReceived      UserBlock[] @relation("Blocked")
+  bookmarks           MessageBookmark[]
+  channelReadStates   ChannelReadState[]
+  @@index([createdAt])
+  @@index([isActive, createdAt])
+}
+
+model Server {
+  id          String   @id @default(cuid())
+  name        String
+  description String?  @db.Text
+  iconUrl     String?
+  bannerUrl   String?
+  ownerId     String
+  createdAt   DateTime @default(now())
+  owner       User @relation("ServerOwner", fields: [ownerId], references: [id])
+  members     ServerMember[]
+  channels    Channel[]
+  invites     ServerInvite[]
+  @@index([ownerId])
+  @@index([createdAt])
+}
+
+model ServerMember {
+  id       String   @id @default(cuid())
+  serverId String
+  userId   String
+  joinedAt DateTime @default(now())
+  mutedAt DateTime?
+  mutedUntil DateTime?
+  muteReason String? @db.VarChar(240)
+  server   Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  user     User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([serverId, userId])
+  @@index([userId])
+}
+
+model Channel {
+  id        String      @id @default(cuid())
+  name      String
+  type      ChannelType @default(TEXT)
+  serverId  String?
+  createdAt DateTime    @default(now())
+  topic     String?     @db.VarChar(240)
+  position  Int         @default(0)
+  slowmodeSeconds Int   @default(0)
+  server    Server? @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  messages  Message[]
+  participants ChannelParticipant[]
+  readStates ChannelReadState[]
+  @@index([serverId])
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  channelId String
+  authorId  String
+  replyToId String?
+  createdAt DateTime @default(now())
+  editedAt  DateTime?
+  deletedAt DateTime?
+  channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  author    User @relation(fields: [authorId], references: [id])
+  replyTo   Message? @relation("Replies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   Message[] @relation("Replies")
+  reactions MessageReaction[]
+  bookmarks MessageBookmark[]
+  pinnedAt  DateTime?
+  bumpedAt  DateTime?
+  bumpCount Int      @default(0)
+  mediaUrl  String?
+  mediaType String?
+  mediaDurationMs Int?
+  bumps     MessageBump[]
+  pinnedById String?
+  pinnedBy  User? @relation("MessagePinner", fields: [pinnedById], references: [id], onDelete: SetNull)
+  @@index([channelId, createdAt, id])
+  @@index([authorId, createdAt])
+  @@index([deletedAt])
+  @@index([pinnedAt])
+}
+
+model FriendRequest {
+  id         String @id @default(cuid())
+  senderId   String
+  receiverId String
+  status     RequestStatus @default(PENDING)
+  createdAt  DateTime @default(now())
+  sender     User @relation("RequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User @relation("RequestReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  @@index([receiverId, status])
+  @@index([senderId, status])
+}
+
+model Friendship {
+  id        String   @id @default(cuid())
+  userAId   String
+  userBId   String
+  createdAt DateTime @default(now())
+  userA     User @relation("FriendA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB     User @relation("FriendB", fields: [userBId], references: [id], onDelete: Cascade)
+  @@unique([userAId, userBId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  content   String   @db.Text
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, isRead, createdAt])
+}
+
+model CosmeticAsset {
+  id          String    @id @default(cuid())
+  name        String
+  type        AssetType
+  assetUrl    String
+  previewUrl  String?
+  description String?   @db.Text
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  assignments CosmeticAssignment[]
+  @@index([type, isActive])
+  @@index([createdAt])
+}
+
+model CosmeticAssignment {
+  id        String   @id @default(cuid())
+  userId    String
+  assetId   String
+  createdAt DateTime @default(now())
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  asset     CosmeticAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  @@unique([userId, assetId])
+  @@index([userId])
+}
+
+model EmailVerificationOtp {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  otpHash   String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
+}
+
+
+model PendingRegistration {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  email        String   @unique
+  passwordHash String
+  displayName  String?
+  role         UserRole @default(USER)
+  otpHash      String
+  expiresAt    DateTime
+  attempts     Int      @default(0)
+  createdAt    DateTime @default(now())
+  @@index([expiresAt])
+}
+
+model LoginOtp {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  otpHash   String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
+}
+
+model AccountActionOtp {
+  id        String   @id @default(cuid())
+  userId    String
+  purpose   String
+  otpHash   String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, purpose])
+  @@index([expiresAt])
+}
+
+model MessageReaction {
+  id        String   @id @default(cuid())
+  messageId String
+  userId    String
+  emoji     String   @db.VarChar(32)
+  createdAt DateTime @default(now())
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+}
+
+model Report {
+  id          String   @id @default(cuid())
+  authorId    String
+  targetUserId String?
+  messageId   String?
+  reason      String   @db.VarChar(80)
+  details     String?  @db.Text
+  status      String   @default("OPEN")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  author      User     @relation("ReportAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  targetUser  User?    @relation("ReportTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+  @@index([status, createdAt])
+}
+
+
+model ServerInvite {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  serverId    String
+  creatorId   String
+  maxUses     Int?
+  uses        Int      @default(0)
+  expiresAt   DateTime?
+  createdAt   DateTime @default(now())
+  server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  creator     User     @relation("InviteCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  @@index([serverId, createdAt])
+}
+
+
+model ChannelParticipant {
+  id        String   @id @default(cuid())
+  channelId String
+  userId    String
+  joinedAt  DateTime @default(now())
+  channel   Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([channelId, userId])
+  @@index([userId, joinedAt])
+}
+
+
+model UserBlock {
+  id        String   @id @default(cuid())
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
+}
+
+model MessageBookmark {
+  id        String   @id @default(cuid())
+  userId    String
+  messageId String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  @@unique([userId, messageId])
+  @@index([userId, createdAt])
+}
+
+model ChannelReadState {
+  id          String   @id @default(cuid())
+  channelId   String
+  userId      String
+  lastReadAt  DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  channel     Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([channelId, userId])
+  @@index([userId, lastReadAt])
+}
+
+
+model MessageBump {
+  id        String   @id @default(cuid())
+  messageId String
+  userId    String
+  createdAt DateTime @default(now())
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([messageId, userId])
+  @@index([messageId, createdAt])
+}
+
+
+model MediaAsset {
+  id          String   @id @default(cuid())
+  ownerId     String
+  storageKey  String   @unique
+  publicUrl   String
+  mimeType    String
+  mediaType   String
+  sizeBytes   Int
+  durationMs  Int?
+  expiresAt   DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime @default(now())
+  owner       User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  @@index([ownerId, createdAt])
+  @@index([expiresAt, deletedAt])
+}
