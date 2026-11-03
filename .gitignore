@@ -1,0 +1,11 @@
+node_modules/
+env.json
+.env
+.DS_Store
+npm-debug.log
+coverage/
+
+# Runtime media uploads
+storage/media/*
+!storage/media/.gitkeep
+env.json
