@@ -1,0 +1,36 @@
+{
+  "name": "avenix-backend",
+  "version": "1.3.0",
+  "private": true,
+  "description": "AVENIX community, messaging and media backend",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "db:generate": "node scripts/prisma.js generate",
+    "db:migrate": "node scripts/prisma.js migrate deploy",
+    "db:dev": "node scripts/prisma.js migrate dev --name init",
+    "db:studio": "node scripts/prisma.js studio",
+    "db:validate": "node scripts/prisma.js validate",
+    "db:push": "node scripts/prisma.js db push",
+    "check": "node scripts/check.js",
+    "db:diagnose": "node scripts/diagnose-db.js"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.0",
+    "bcryptjs": "^3.0.2",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "socket.io": "^4.8.1",
+    "zod": "^4.1.5",
+    "nodemailer": "^6.10.1",
+    "multer": "^2.0.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.10",
+    "prisma": "^6.19.0"
+  }
+}
