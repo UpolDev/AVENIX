@@ -1,199 +1,233 @@
+// ==========================================
+// AVENIX - BREVO EMAIL CONFIGURATION
+// ==========================================
 
-require("../config/env");
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
-const RESEND_ENDPOINT =
-  process.env.RESEND_API_URL || "https://api.resend.com/emails";
+// এখানে নিজের Brevo API Key বসাবি
+const BREVO_API_KEY = "xsmtpsib-e5c2a6d72c35c0706ca12ca27003a5d387494f0faaa41b336bcd2e7bad8bca76-IRDks0oF8fo8G8yP";
 
-function requiredEnv(name) {
-  const value = String(process.env[name] || "").trim();
+// Brevo-তে Verified Sender Email
+const BREVO_FROM_EMAIL = "uzzal.saha1974@gmail.com";
 
-  if (!value) {
-    const error = new Error(
-      `Missing required email configuration: ${name}`
-    );
-    error.code = "EMAIL_CONFIG_MISSING";
-    throw error;
-  }
+const BREVO_FROM_NAME = "AVENIX";
+const APP_NAME = "AVENIX";
+const OTP_TTL_MINUTES = 10;
 
-  return value;
-}
+
+// ==========================================
+// HTML ESCAPE
+// ==========================================
 
 function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, char => ({
+  return String(value).replace(/[&<>"']/g, character => ({
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
     "'": "&#39;"
-  })[char]);
+  })[character]);
 }
 
+
+// ==========================================
+// BREVO CONFIG VALIDATION
+// ==========================================
+
+function getBrevoConfig() {
+  if (
+    !BREVO_API_KEY ||
+    BREVO_API_KEY === "PASTE_YOUR_BREVO_API_KEY_HERE"
+  ) {
+    throw new Error("Brevo API Key is not configured.");
+  }
+
+  if (!BREVO_FROM_EMAIL) {
+    throw new Error("Brevo sender email is missing.");
+  }
+
+  return {
+    apiKey: BREVO_API_KEY,
+    fromEmail: BREVO_FROM_EMAIL,
+    fromName: BREVO_FROM_NAME
+  };
+}
+
+
+// ==========================================
+// SEND OTP EMAIL
+// ==========================================
+
 async function sendOtp(email, otp, purpose, intro) {
-  const apiKey = requiredEnv("RESEND_API_KEY");
-  const from = requiredEnv("RESEND_FROM");
+  const config = getBrevoConfig();
 
-  const recipient = String(email || "").trim();
-  const code = String(otp || "");
-  const brand = String(process.env.APP_NAME || "AVENIX").trim();
-
-  const ttlMinutes = Math.max(
-    1,
-    Number(process.env.OTP_TTL_MINUTES || 10)
-  );
-
-  if (!recipient) {
-    throw new Error("Recipient email is empty.");
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error("Invalid recipient email address.");
   }
 
-  if (!/^\d{6}$/.test(code)) {
-    throw new Error("OTP must be exactly 6 digits.");
+  if (!/^\d{6}$/.test(String(otp))) {
+    throw new Error("OTP must contain exactly 6 digits.");
   }
+
+  const brand = APP_NAME;
+  const ttlMinutes = OTP_TTL_MINUTES;
 
   const safeBrand = escapeHtml(brand);
-  const safePurpose = escapeHtml(purpose || "Verification");
-  const safeIntro = escapeHtml(intro || "Use this code to continue.");
-  const safeCode = escapeHtml(code);
+  const safePurpose = escapeHtml(purpose);
+  const safeIntro = escapeHtml(intro);
+  const safeOtp = escapeHtml(otp);
 
   const payload = {
-    from,
-    to: [recipient],
+    sender: {
+      email: config.fromEmail,
+      name: config.fromName
+    },
 
-    subject: `${brand} ${purpose || "verification"} code`,
+    to: [
+      { email }
+    ],
 
-    text:
-      `${intro || "Use this code to continue."}\n\n` +
-      `Your ${brand} code is ${code}. ` +
+    subject: `${brand} ${purpose} code`,
+
+    textContent:
+      `${intro}\n\n` +
+      `Your ${brand} verification code is ${otp}. ` +
       `It expires in ${ttlMinutes} minutes. ` +
-      `Never share this code with anyone.`,
+      "Never share this code with anyone.",
 
-    html: `
-      <!doctype html>
-      <html>
-      <body style="margin:0;background:#090d18;font-family:Arial,sans-serif;color:#eaf0ff;padding:32px 12px">
-        <div style="max-width:520px;margin:auto;background:#111a2c;border:1px solid #263653;border-radius:20px;padding:32px">
+    htmlContent: `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${safeBrand} Verification</title>
+</head>
 
-          <div style="font-size:13px;letter-spacing:4px;color:#8fa7d4;font-weight:bold">
-            ${safeBrand.toUpperCase()}
-          </div>
+<body style="margin:0;background:#090d18;font-family:Arial,sans-serif;color:#eaf0ff;padding:32px 12px">
 
-          <h1 style="font-size:25px;margin:22px 0 8px">
-            ${safePurpose}
-          </h1>
+<div style="max-width:520px;margin:auto;background:#111a2c;border:1px solid #263653;border-radius:20px;padding:32px">
 
-          <p style="color:#b8c5dc;line-height:1.6">
-            ${safeIntro}
-          </p>
+<div style="font-size:13px;letter-spacing:4px;color:#8fa7d4;font-weight:bold">
+${safeBrand}
+</div>
 
-          <div style="background:#1b2942;border:1px solid #344a70;border-radius:14px;text-align:center;padding:22px;margin:24px 0;font-size:36px;font-weight:800;letter-spacing:10px;color:#fff">
-            ${safeCode}
-          </div>
+<h1 style="font-size:25px;margin:22px 0 8px">
+${safePurpose}
+</h1>
 
-          <p style="color:#b8c5dc;line-height:1.6">
-            This code expires in <b>${ttlMinutes} minutes</b>.
-            Never share this code with anyone.
-          </p>
+<p style="color:#b8c5dc;line-height:1.6">
+${safeIntro}
+</p>
 
-          <p style="color:#7586a5;font-size:12px">
-            If you did not request this code, ignore this email.
-          </p>
+<div style="background:#1b2942;border:1px solid #344a70;border-radius:14px;text-align:center;padding:22px;margin:24px 0;font-size:36px;font-weight:800;letter-spacing:10px;color:#fff">
+${safeOtp}
+</div>
 
-        </div>
-      </body>
-      </html>
-    `
+<p style="color:#b8c5dc;line-height:1.6">
+This code expires in <b>${ttlMinutes} minutes</b>.
+Never share it with anyone.
+</p>
+
+<p style="color:#7586a5;font-size:12px">
+If you did not request this code, you can safely ignore this email.
+</p>
+
+</div>
+</body>
+</html>`
   };
 
   let response;
-  let result;
 
   try {
-    response = await fetch(RESEND_ENDPOINT, {
+    response = await fetch(BREVO_API_URL, {
       method: "POST",
 
       headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
+        "accept": "application/json",
+        "api-key": config.apiKey,
+        "content-type": "application/json"
       },
 
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000)
     });
 
-    result = await response.json().catch(() => ({}));
+  } catch (error) {
+    console.error("[BREVO] Connection failed:", error.message);
 
-  } catch (cause) {
-    const error = new Error(
-      `Email API request failed: ${cause.message}`
+    throw new Error(
+      "Email provider is temporarily unreachable."
     );
-
-    error.code =
-      cause.name === "TimeoutError"
-        ? "EMAIL_API_TIMEOUT"
-        : "EMAIL_API_NETWORK_ERROR";
-
-    error.cause = cause;
-
-    console.error(
-      "[EMAIL] Resend API network failure:",
-      error.code,
-      cause.message
-    );
-
-    throw error;
   }
 
-  if (!response.ok || !result.id) {
-    const detail = String(
-      result.message ||
-      result.name ||
-      result.error ||
-      "Email provider rejected the request"
-    ).slice(0, 500);
+  const responseText = await response.text();
 
-    const error = new Error(
-      `Email provider error (${response.status}): ${detail}`
-    );
+  let result = {};
 
-    error.code = "EMAIL_API_REJECTED";
-    error.statusCode = response.status;
+  try {
+    result = responseText ? JSON.parse(responseText) : {};
+  } catch {
+    result = {
+      message: responseText.slice(0, 500)
+    };
+  }
 
-    console.error("[EMAIL] Resend API rejected email:", {
+  if (!response.ok) {
+    console.error("[BREVO] Email rejected:", {
       status: response.status,
-      providerMessage: detail
+      code: result.code,
+      message: result.message
     });
 
-    throw error;
+    throw new Error(
+      `Email delivery failed (status ${response.status}).`
+    );
   }
 
-  console.log(
-    `[EMAIL] Resend accepted email. id=${result.id}`
-  );
+  console.log("[BREVO] Email accepted:", {
+    messageId: result.messageId || null
+  });
 
-  return { id: result.id };
+  return result;
 }
+
+
+// ==========================================
+// REGISTRATION OTP
+// ==========================================
 
 function sendVerificationOtp(
   email,
   otp,
-  purpose = "Verify your email",
-  intro
+  purpose = "Verify your email"
 ) {
   return sendOtp(
     email,
     otp,
     purpose,
-    intro || "Enter this code to verify your email address and continue."
+    "Enter this code to finish creating your AVENIX account."
   );
 }
+
+
+// ==========================================
+// LOGIN OTP
+// ==========================================
 
 function sendLoginOtp(email, otp) {
   return sendOtp(
     email,
     otp,
-    "Login verification",
+    "Your login verification",
     "Enter this code to complete signing in to your AVENIX account."
   );
 }
+
+
+// ==========================================
+// EXPORTS
+// ==========================================
 
 module.exports = {
   sendVerificationOtp,
