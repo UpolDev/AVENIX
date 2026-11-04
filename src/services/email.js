@@ -1,83 +1,21 @@
 
-// AVENIX email delivery service (Gmail SMTP / Nodemailer)
-// Never log SMTP passwords, OTP values, or full recipient addresses.
-
 require("../config/env");
-const nodemailer = require("nodemailer");
 
-let transporter;
-let verificationPromise;
+const RESEND_ENDPOINT =
+  process.env.RESEND_API_URL || "https://api.resend.com/emails";
 
-function clean(value) {
-  return String(value ?? "").trim();
-}
+function requiredEnv(name) {
+  const value = String(process.env[name] || "").trim();
 
-function getSmtpConfig() {
-  const host = clean(process.env.SMTP_HOST);
-  const user = clean(process.env.SMTP_USER);
-  const pass = clean(process.env.SMTP_PASS).replace(/\s+/g, "");
-  const port = Number(process.env.SMTP_PORT || 465);
-  const secure = String(
-    process.env.SMTP_SECURE ?? (port === 465)
-  ).toLowerCase() === "true";
-
-  const missing = [];
-
-  if (!host) missing.push("SMTP_HOST");
-  if (!user) missing.push("SMTP_USER");
-  if (!pass) missing.push("SMTP_PASS");
-
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("Invalid SMTP_PORT.");
-  }
-
-  if (missing.length) {
-    throw new Error(
-      `Missing SMTP configuration: ${missing.join(", ")}.`
+  if (!value) {
+    const error = new Error(
+      `Missing required email configuration: ${name}`
     );
+    error.code = "EMAIL_CONFIG_MISSING";
+    throw error;
   }
 
-  return { host, port, secure, user, pass };
-}
-
-function getTransporter() {
-  if (transporter) return transporter;
-
-  const cfg = getSmtpConfig();
-
-  transporter = nodemailer.createTransport({
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    auth: {
-      user: cfg.user,
-      pass: cfg.pass
-    },
-    connectionTimeout: 15000,
-    greetingTimeout: 15000,
-    socketTimeout: 20000,
-    tls: {
-      minVersion: "TLSv1.2"
-    },
-    logger: false,
-    debug: false
-  });
-
-  return transporter;
-}
-
-async function verifySmtp() {
-  if (!verificationPromise) {
-    verificationPromise = getTransporter()
-      .verify()
-      .catch(error => {
-        verificationPromise = null;
-        transporter = null;
-        throw error;
-      });
-  }
-
-  return verificationPromise;
+  return value;
 }
 
 function escapeHtml(value) {
@@ -90,124 +28,161 @@ function escapeHtml(value) {
   })[char]);
 }
 
-function getSafeError(error) {
-  return {
-    code: error?.code || "UNKNOWN",
-    command: error?.command || null,
-    responseCode: error?.responseCode || null,
-    message: error?.message || "Unknown SMTP error"
-  };
-}
-
 async function sendOtp(email, otp, purpose, intro) {
-  const cfg = getSmtpConfig();
-  const mailer = getTransporter();
+  const apiKey = requiredEnv("RESEND_API_KEY");
+  const from = requiredEnv("RESEND_FROM");
 
-  const brand = clean(process.env.APP_NAME) || "AVENIX";
+  const recipient = String(email || "").trim();
+  const code = String(otp || "");
+  const brand = String(process.env.APP_NAME || "AVENIX").trim();
+
   const ttlMinutes = Math.max(
     1,
     Number(process.env.OTP_TTL_MINUTES || 10)
   );
 
-  const recipient = clean(email);
-  const from = clean(process.env.MAIL_FROM) ||
-    `${brand} <${cfg.user}>`;
-
   if (!recipient) {
     throw new Error("Recipient email is empty.");
   }
 
-  if (!/^\d{6}$/.test(String(otp))) {
+  if (!/^\d{6}$/.test(code)) {
     throw new Error("OTP must be exactly 6 digits.");
   }
 
-  try {
-    await verifySmtp();
+  const safeBrand = escapeHtml(brand);
+  const safePurpose = escapeHtml(purpose || "Verification");
+  const safeIntro = escapeHtml(intro || "Use this code to continue.");
+  const safeCode = escapeHtml(code);
 
-    const result = await mailer.sendMail({
-      from,
-      to: recipient,
-      subject: `${brand} ${purpose} code`,
+  const payload = {
+    from,
+    to: [recipient],
 
-      text:
-        `${intro}\n\n` +
-        `Your ${brand} code is ${otp}. ` +
-        `It expires in ${ttlMinutes} minutes. ` +
-        `Never share this code with anyone.`,
+    subject: `${brand} ${purpose || "verification"} code`,
 
-      html: `
-        <!doctype html>
-        <html>
-        <body style="margin:0;background:#090d18;font-family:Arial,sans-serif;color:#eaf0ff;padding:32px 12px">
-          <div style="max-width:520px;margin:auto;background:#111a2c;border:1px solid #263653;border-radius:20px;padding:32px">
-            <div style="font-size:13px;letter-spacing:4px;color:#8fa7d4;font-weight:bold">
-              ${escapeHtml(brand.toUpperCase())}
-            </div>
+    text:
+      `${intro || "Use this code to continue."}\n\n` +
+      `Your ${brand} code is ${code}. ` +
+      `It expires in ${ttlMinutes} minutes. ` +
+      `Never share this code with anyone.`,
 
-            <h1 style="font-size:25px;margin:22px 0 8px">
-              ${escapeHtml(purpose)}
-            </h1>
+    html: `
+      <!doctype html>
+      <html>
+      <body style="margin:0;background:#090d18;font-family:Arial,sans-serif;color:#eaf0ff;padding:32px 12px">
+        <div style="max-width:520px;margin:auto;background:#111a2c;border:1px solid #263653;border-radius:20px;padding:32px">
 
-            <p style="color:#b8c5dc;line-height:1.6">
-              ${escapeHtml(intro)}
-            </p>
-
-            <div style="background:#1b2942;border:1px solid #344a70;border-radius:14px;text-align:center;padding:22px;margin:24px 0;font-size:36px;font-weight:800;letter-spacing:10px;color:#fff">
-              ${escapeHtml(otp)}
-            </div>
-
-            <p style="color:#b8c5dc;line-height:1.6">
-              This code expires in <b>${ttlMinutes} minutes</b>.
-              Never share it with anyone.
-            </p>
-
-            <p style="color:#7586a5;font-size:12px">
-              If you did not request this code, ignore this email.
-            </p>
+          <div style="font-size:13px;letter-spacing:4px;color:#8fa7d4;font-weight:bold">
+            ${safeBrand.toUpperCase()}
           </div>
-        </body>
-        </html>
-      `
+
+          <h1 style="font-size:25px;margin:22px 0 8px">
+            ${safePurpose}
+          </h1>
+
+          <p style="color:#b8c5dc;line-height:1.6">
+            ${safeIntro}
+          </p>
+
+          <div style="background:#1b2942;border:1px solid #344a70;border-radius:14px;text-align:center;padding:22px;margin:24px 0;font-size:36px;font-weight:800;letter-spacing:10px;color:#fff">
+            ${safeCode}
+          </div>
+
+          <p style="color:#b8c5dc;line-height:1.6">
+            This code expires in <b>${ttlMinutes} minutes</b>.
+            Never share this code with anyone.
+          </p>
+
+          <p style="color:#7586a5;font-size:12px">
+            If you did not request this code, ignore this email.
+          </p>
+
+        </div>
+      </body>
+      </html>
+    `
+  };
+
+  let response;
+  let result;
+
+  try {
+    response = await fetch(RESEND_ENDPOINT, {
+      method: "POST",
+
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json"
+      },
+
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000)
     });
 
-    if (!result.accepted || result.accepted.length === 0) {
-      const error = new Error(
-        "SMTP server did not accept the recipient address."
-      );
-      error.code = "EENVELOPE";
-      error.rejected = result.rejected;
-      throw error;
-    }
+    result = await response.json().catch(() => ({}));
 
-    console.log(
-      `[EMAIL] OTP email accepted by SMTP. ` +
-      `messageId=${result.messageId || "unknown"}; ` +
-      `accepted=${result.accepted.length}; ` +
-      `rejected=${result.rejected?.length || 0}`
+  } catch (cause) {
+    const error = new Error(
+      `Email API request failed: ${cause.message}`
     );
 
-    return {
-      messageId: result.messageId,
-      accepted: result.accepted,
-      rejected: result.rejected
-    };
+    error.code =
+      cause.name === "TimeoutError"
+        ? "EMAIL_API_TIMEOUT"
+        : "EMAIL_API_NETWORK_ERROR";
 
-  } catch (error) {
-    console.error("[EMAIL] OTP delivery failed:", getSafeError(error));
+    error.cause = cause;
+
+    console.error(
+      "[EMAIL] Resend API network failure:",
+      error.code,
+      cause.message
+    );
+
     throw error;
   }
+
+  if (!response.ok || !result.id) {
+    const detail = String(
+      result.message ||
+      result.name ||
+      result.error ||
+      "Email provider rejected the request"
+    ).slice(0, 500);
+
+    const error = new Error(
+      `Email provider error (${response.status}): ${detail}`
+    );
+
+    error.code = "EMAIL_API_REJECTED";
+    error.statusCode = response.status;
+
+    console.error("[EMAIL] Resend API rejected email:", {
+      status: response.status,
+      providerMessage: detail
+    });
+
+    throw error;
+  }
+
+  console.log(
+    `[EMAIL] Resend accepted email. id=${result.id}`
+  );
+
+  return { id: result.id };
 }
 
 function sendVerificationOtp(
   email,
   otp,
-  purpose = "Verify your email"
+  purpose = "Verify your email",
+  intro
 ) {
   return sendOtp(
     email,
     otp,
     purpose,
-    "Enter this code to finish creating your account."
+    intro || "Enter this code to verify your email address and continue."
   );
 }
 
@@ -215,13 +190,12 @@ function sendLoginOtp(email, otp) {
   return sendOtp(
     email,
     otp,
-    "Your login verification",
-    "Enter this code to complete signing in to your account."
+    "Login verification",
+    "Enter this code to complete signing in to your AVENIX account."
   );
 }
 
 module.exports = {
   sendVerificationOtp,
-  sendLoginOtp,
-  verifySmtp
+  sendLoginOtp
 };
