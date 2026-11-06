@@ -4,8 +4,8 @@
 
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
-// এখানে নিজের Brevo API Key বসাবি
-const BREVO_API_KEY = "xsmtpsib-e5c2a6d72c35c0706ca12ca27003a5d387494f0faaa41b336bcd2e7bad8bca76-IRDks0oF8fo8G8yP";
+// Render Environment Variables থেকে রিড করবে
+const BREVO_API_KEY = "xsmtpsib-e5c2a6d72c35c0706ca12ca27003a5d387494f0faaa41b336bcd2e7bad8bca76-ig0OwaI8XTYbNMeu";
 
 // Brevo-তে Verified Sender Email
 const BREVO_FROM_EMAIL = "uzzal.saha1974@gmail.com";
@@ -35,15 +35,12 @@ function escapeHtml(value) {
 // ==========================================
 
 function getBrevoConfig() {
-  if (
-    !BREVO_API_KEY ||
-    BREVO_API_KEY === "PASTE_YOUR_BREVO_API_KEY_HERE"
-  ) {
-    throw new Error("Brevo API Key is not configured.");
+  if (!BREVO_API_KEY) {
+    throw new Error("Brevo API Key is not configured. Please set BREVO_API_KEY in Render Environment Variables.");
   }
 
   if (!BREVO_FROM_EMAIL) {
-    throw new Error("Brevo sender email is missing.");
+    throw new Error("Brevo sender email is missing. Please set BREVO_FROM_EMAIL in Render Environment Variables.");
   }
 
   return {
