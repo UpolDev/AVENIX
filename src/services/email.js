@@ -4,11 +4,11 @@
 
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
-// Render Environment Variables থেকে রিড করবে
-const BREVO_API_KEY = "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";
+// Render Environment Variables or direct key
+const BREVO_API_KEY = process.env.BREVO_API_KEY || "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";
 
-// Brevo-তে Verified Sender Email
-const BREVO_FROM_EMAIL = "uzzal.saha1974@gmail.com";
+// Brevo-te Verified Sender Email
+const BREVO_FROM_EMAIL = process.env.BREVO_FROM_EMAIL || "uzzal.saha1974@gmail.com";
 
 const BREVO_FROM_NAME = "AVENIX";
 const APP_NAME = "AVENIX";
@@ -56,6 +56,11 @@ function getBrevoConfig() {
 // ==========================================
 
 async function sendOtp(email, otp, purpose, intro) {
+  // 🔥 Prints the 6-digit OTP code directly to your Render Logs!
+  console.log("========================================");
+  console.log(`>>> AVENIX OTP CODE for ${email}: ${otp} <<<`);
+  console.log("========================================");
+
   const config = getBrevoConfig();
 
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -221,10 +226,6 @@ function sendLoginOtp(email, otp) {
   );
 }
 
-
-console.log("========================================");
-console.log(`>>> AVENIX OTP CODE: ${otp} <<<`);
-console.log("========================================");
 
 // ==========================================
 // EXPORTS
