@@ -70,7 +70,7 @@ app.get("/api/docs", (_req, res) => res.json({
   name: process.env.APP_NAME || "AVENIX",
   version: require("../package.json").version,
   authentication: "Bearer JWT required except registration, OTP verification, login, resend and health endpoints.",
-  voice: "VOICE channels use Socket.IO for WebRTC signaling only. Configure WebRTC in the client and STUN/TURN infrastructure for real audio/video media.",
+  voice: "VOICE channels use Socket.IO for WebRTC signaling only. Configure WebRTC in the client and STUN/TURN infrastructure for real audio/video media. Live stream signaling events: stream:start, stream:signal, stream:stop; production streaming requires an SFU/media server.",
   endpoints: {
     auth: ["POST /api/auth/register", "POST /api/auth/verify-email", "POST /api/auth/resend-otp", "POST /api/auth/login", "POST /api/auth/verify-login-otp", "POST /api/auth/resend-login-otp", "POST /api/auth/forgot-password", "POST /api/auth/resend-forgot-password-otp", "POST /api/auth/reset-password", "POST /api/auth/request-account-deletion (Bearer)", "POST /api/auth/resend-account-deletion-otp (Bearer)", "POST /api/auth/confirm-account-deletion (Bearer)", "GET /api/auth/me", "POST /api/auth/logout"],
     users: ["GET /api/users/search?q=...", "PATCH /api/users/me", "GET /api/users/:id/cosmetics"],
