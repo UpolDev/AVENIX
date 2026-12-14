@@ -49,6 +49,43 @@ botIo.on("connection", socket => {
     const install = socket.bot.installs.find(x => x.serverId === serverId);
     return install && Array.isArray(install.permissions) && install.permissions.includes(scope) ? install : null;
   };
+
+  // Socket-first bot message send with acknowledgement and retry-safe clientNonce.
+  socket.on("message:send", async (payload, acknowledge) => {
+    const ack = typeof acknowledge === "function" ? acknowledge : () => {};
+    try {
+      if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string" || !getInstall(payload.serverId, "SEND_MESSAGES")) return ack({ ok: false, error: "Missing SEND_MESSAGES permission or serverId/channelId" });
+      const channel = await prisma.channel.findFirst({ where: { id: payload.channelId, serverId: payload.serverId, type: "TEXT" }, select: { id: true } });
+      if (!channel) return ack({ ok: false, error: "Text channel not found" });
+      const content = typeof payload.content === "string" ? payload.content.trim() : "";
+      const attachments = payload.attachments === undefined ? [] : payload.attachments;
+      if ((!content && !attachments.length) || content.length > 10000 || !Array.isArray(attachments) || attachments.length > 10) return ack({ ok: false, error: "Invalid message content or attachments" });
+      if (attachments.some(item => !item || typeof item.url !== "string" || !/^https:\/\//i.test(item.url) || item.url.length > 2048)) return ack({ ok: false, error: "Attachments must use valid HTTPS URLs" });
+      const replyToId = typeof payload.replyToId === "string" ? payload.replyToId : null;
+      if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return ack({ ok: false, error: "Reply target not found" });
+      const clientNonce = typeof payload.clientNonce === "string" && payload.clientNonce.length ? (socket.bot.id + ":" + payload.clientNonce).slice(0, 100) : null;
+      if (clientNonce) {
+        const previous = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: socket.bot.ownerId, botId: socket.bot.id, clientNonce } });
+        if (previous) return ack({ ok: true, duplicate: true, message: previous });
+      }
+      const message = await prisma.message.create({
+        data: { channelId: channel.id, authorId: socket.bot.ownerId, botId: socket.bot.id, content, attachments, replyToId, clientNonce,
+          mediaUrl: typeof payload.mediaUrl === "string" && /^https:\/\//i.test(payload.mediaUrl) ? payload.mediaUrl : null,
+          mediaType: typeof payload.mediaType === "string" ? payload.mediaType.slice(0, 40) : null,
+          mediaDurationMs: Number.isFinite(Number(payload.mediaDurationMs)) ? Number(payload.mediaDurationMs) : null }
+      });
+      const messagePayload = { ...message, bot: { id: socket.bot.id, name: socket.bot.name, username: socket.bot.username, avatarUrl: socket.bot.avatarUrl, bannerUrl: socket.bot.bannerUrl } };
+      io.to(channel.id).emit("message:new", messagePayload);
+      botIo.to("server:" + payload.serverId).emit("message:new", messagePayload);
+      ack({ ok: true, message: messagePayload });
+    } catch (error) {
+      if (error.code === "P2002" && payload?.clientNonce) {
+        const previous = await prisma.message.findFirst({ where: { channelId: payload.channelId, authorId: socket.bot.ownerId, botId: socket.bot.id, clientNonce: (socket.bot.id + ":" + payload.clientNonce).slice(0, 100) } }).catch(() => null);
+        if (previous) return ack({ ok: true, duplicate: true, message: previous });
+      }
+      ack({ ok: false, error: "Unable to send bot message" });
+    }
+  });
   socket.on("voice:join", async (payload, ack) => {
     const done = typeof ack === "function" ? ack : () => {};
     try {
