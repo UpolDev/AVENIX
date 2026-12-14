@@ -35,6 +35,16 @@ botIo.on("connection", socket => {
   }
   socket.emit("bot:ready", { botId: socket.bot.id, servers: socket.bot.installs.map(x => x.serverId) });
   socket.on("bot:ping", () => socket.emit("bot:pong", { at: Date.now() }));
+  socket.on("typing:start", async payload => {
+    if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string" || !getInstallForTyping(socket.bot.installs, payload.serverId, "SEND_MESSAGES")) return;
+    const channel = await prisma.channel.findFirst({ where: { id: payload.channelId, serverId: payload.serverId, type: "TEXT" }, select: { id: true } }).catch(() => null);
+    if (channel) io.to(channel.id).emit("typing:start", { channelId: channel.id, botId: socket.bot.id, name: socket.bot.name, isBot: true });
+  });
+  socket.on("typing:stop", async payload => {
+    if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string" || !getInstallForTyping(socket.bot.installs, payload.serverId, "SEND_MESSAGES")) return;
+    const channel = await prisma.channel.findFirst({ where: { id: payload.channelId, serverId: payload.serverId, type: "TEXT" }, select: { id: true } }).catch(() => null);
+    if (channel) io.to(channel.id).emit("typing:stop", { channelId: channel.id, botId: socket.bot.id, isBot: true });
+  });
   const getInstall = (serverId, scope) => {
     const install = socket.bot.installs.find(x => x.serverId === serverId);
     return install && Array.isArray(install.permissions) && install.permissions.includes(scope) ? install : null;
@@ -104,6 +114,11 @@ io.use(async (socket, next) => {
   } catch { next(new Error("Invalid token")); }
 });
 
+function getInstallForTyping(installs, serverId, scope) {
+  const install = installs.find(x => x.serverId === serverId);
+  return !!install && Array.isArray(install.permissions) && install.permissions.includes(scope);
+}
+
 io.on("connection", socket => {
   const joinedVoiceChannels = new Set();
 
@@ -115,6 +130,24 @@ io.on("connection", socket => {
 
   socket.on("server:leave", serverId => {
     if (typeof serverId === "string") socket.leave(`server:${serverId}`);
+  });
+
+  socket.on("typing:start", async payload => {
+    const channelId = typeof payload === "string" ? payload : payload?.channelId;
+    if (typeof channelId !== "string" || !socket.rooms.has(channelId)) return;
+    const channel = await prisma.channel.findUnique({ where: { id: channelId }, select: { id: true, serverId: true } }).catch(() => null);
+    if (!channel) return;
+    const user = await prisma.user.findUnique({ where: { id: socket.userId }, select: { id: true, username: true, displayName: true, avatarUrl: true } });
+    io.to(channelId).emit("typing:start", { channelId, user, userId: socket.userId });
+    if (channel.serverId) botIo.to("server:" + channel.serverId).emit("typing:start", { channelId, user, userId: socket.userId });
+  });
+  socket.on("typing:stop", async payload => {
+    const channelId = typeof payload === "string" ? payload : payload?.channelId;
+    if (typeof channelId !== "string" || !socket.rooms.has(channelId)) return;
+    const channel = await prisma.channel.findUnique({ where: { id: channelId }, select: { id: true, serverId: true } }).catch(() => null);
+    if (!channel) return;
+    io.to(channelId).emit("typing:stop", { channelId, userId: socket.userId });
+    if (channel.serverId) botIo.to("server:" + channel.serverId).emit("typing:stop", { channelId, userId: socket.userId });
   });
 
   socket.on("channel:join", async channelId => {
