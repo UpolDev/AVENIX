@@ -309,8 +309,13 @@ api.post("/servers/:serverId/channels/:channelId/messages/:messageId/reactions",
     create: { messageId: message.id, botId: req.bot.id, emoji },
     update: {}
   });
-  req.app.get("io").to(message.channelId).emit("message:reaction", { messageId: message.id, emoji, botId: req.bot.id, action: "add" });
-  res.status(201).json({ reaction });
+  const [userReactions, botReactions] = await Promise.all([
+    prisma.messageReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, userId: true } }),
+    prisma.botReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, botId: true } })
+  ]);
+  const reactions = [...userReactions, ...botReactions];
+  req.app.get("io").to(message.channelId).emit("message:reactions", { messageId: message.id, reactions });
+  res.status(201).json({ reaction, reactions });
 }));
 api.delete("/servers/:serverId/channels/:channelId/messages/:messageId/reactions/:emoji", asyncHandler(async (req, res) => {
   if (!(await requireScope(req, res, req.params.serverId, "REACT_MESSAGES"))) return;
@@ -318,8 +323,13 @@ api.delete("/servers/:serverId/channels/:channelId/messages/:messageId/reactions
   const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId } }, select: { id: true, channelId: true } });
   if (!message) return res.status(404).json({ error: "Message not found" });
   await prisma.botReaction.deleteMany({ where: { messageId: message.id, botId: req.bot.id, emoji } });
-  req.app.get("io").to(message.channelId).emit("message:reaction", { messageId: message.id, emoji, botId: req.bot.id, action: "remove" });
-  res.json({ success: true });
+  const [userReactions, botReactions] = await Promise.all([
+    prisma.messageReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, userId: true } }),
+    prisma.botReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, botId: true } })
+  ]);
+  const reactions = [...userReactions, ...botReactions];
+  req.app.get("io").to(message.channelId).emit("message:reactions", { messageId: message.id, reactions });
+  res.json({ success: true, reactions });
 }));
 
 // Send and reply. Attachments are metadata references to already-uploaded HTTPS assets;
