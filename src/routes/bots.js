@@ -54,7 +54,7 @@ router.post("/", asyncHandler(async (req, res) => {
   const bot = await prisma.bot.create({ data: { ownerId: req.user.id, name, username, description: req.body.description ? String(req.body.description).slice(0, 500) : null, avatarUrl: req.body.avatarUrl || null, bannerUrl: req.body.bannerUrl || null } });
   const token = makeToken();
   await prisma.botToken.create({ data: { botId: bot.id, tokenHash: token.hash, tokenPrefix: token.prefix } });
-  res.status(201).json({ bot: safeBot(bot), token: token.value, warning: "Copy this token now. It cannot be shown again." });
+  res.status(201).json({ bot: safeBot(bot), token: token.value, docsUrl: "/api/bots/developer-docs", warning: "Copy this token now. It cannot be shown again." });
 }));
 router.get("/", asyncHandler(async (req, res) => {
   const bots = await prisma.bot.findMany({ where: { ownerId: req.user.id }, include: { installs: { include: { server: { select: { id: true, name: true, ownerId: true } } } }, tokens: { where: { revokedAt: null }, select: { tokenPrefix: true, createdAt: true, lastUsedAt: true } } }, orderBy: { createdAt: "desc" } });
@@ -123,7 +123,7 @@ async function requireScope(req, res, serverId, scope) {
   if (!scopes.includes(scope)) { res.status(403).json({ error: "Missing bot permission", required: scope }); return null; }
   return install;
 }
-api.get("/me", (req, res) => res.json({ bot: safeBot(req.bot), botId: req.bot.id }));
+api.get("/me", (req, res) => res.json({ bot: safeBot(req.bot), botId: req.bot.id, docsUrl: "/api/bots/developer-docs" }));
 api.get("/servers", (req, res) => res.json({ servers: req.bot.installs.map(x => ({ id: x.serverId, permissions: x.permissions })) }));
 api.get("/servers/:serverId", asyncHandler(async (req, res) => {
   if (!(await requireScope(req, res, req.params.serverId, "VIEW_SERVER"))) return;
