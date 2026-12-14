@@ -40,7 +40,7 @@ Create an install link with `POST /api/bots/:botId/install-link`. The signed-in 
 
 Bot API base: `/api/bots/v1`. Authenticate with `Authorization: Bot avenix_bot-token--YOUR_TOKEN`. Available scopes include `VIEW_SERVER`, `VIEW_CHANNELS`, `VIEW_MEMBERS`, `READ_MESSAGES`, `SEND_MESSAGES`, `REACT_MESSAGES`, `MANAGE_MESSAGES`, `MANAGE_CHANNELS`, `MODERATE_MEMBERS`, `ADD_MEMBERS`, `KICK_MEMBERS`, `JOIN_VOICE`, `STREAM`, and `CREATE_SERVER`. Bot sockets only subscribe to message events for installations granted `READ_MESSAGES`.
 
-Additional bot operations include channel create/edit/delete (`MANAGE_CHANNELS`), message delete (`MANAGE_MESSAGES`), and timed server mute (`MODERATE_MEMBERS`).
+Additional bot operations include message edit/unsend, bump (`BUMP_MESSAGES`), pin/unpin (`MANAGE_MESSAGES`), read receipts, typing indicators, channel create/edit/delete (`MANAGE_CHANNELS`), moderation and member management.
 
 ### cURL example
 
