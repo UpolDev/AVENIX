@@ -160,10 +160,12 @@ router.post("/:messageId/bump", asyncHandler(async (req, res) => {
     if (error.code === "P2002") return res.status(409).json({ error: "You have already bumped this message" });
     throw error;
   }
-  const [bumpCount, updated] = await Promise.all([
+  const [humanBumps, botBumps, updated] = await Promise.all([
     prisma.messageBump.count({ where: { messageId: message.id } }),
+    prisma.botBump.count({ where: { messageId: message.id } }),
     prisma.message.update({ where: { id: message.id }, data: { bumpedAt: new Date(), bumpCount: { increment: 1 } } })
   ]);
+  const bumpCount = humanBumps + botBumps;
   req.app.get("io").to(message.channelId).emit("message:bumped", { messageId: message.id, channelId: message.channelId, bumpCount, bumpedAt: updated.bumpedAt, userId: req.user.id });
   res.json({ success: true, bumpCount, bumpedAt: updated.bumpedAt });
 }));
