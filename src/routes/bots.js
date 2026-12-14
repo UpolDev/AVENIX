@@ -45,7 +45,8 @@ router.get("/developer-docs", (_req, res) => res.json({
     react: "curl -X POST BASE_URL/servers/SERVER_ID/channels/CHANNEL_ID/messages/MESSAGE_ID/reactions -H 'Authorization: Bot avenix_bot-token--TOKEN' -H 'Content-Type: application/json' -d '{\"emoji\":\"🔥\"}'"
   }
 }));
-\nrouter.post("/", asyncHandler(async (req, res) => {
+
+router.post("/", asyncHandler(async (req, res) => {
   const name = String(req.body.name || "").trim();
   const username = String(req.body.username || "").trim().toLowerCase();
   if (name.length < 2 || name.length > 80 || !/^[a-z0-9_]{3,32}$/.test(username)) return res.status(400).json({ error: "Provide a 2-80 character name and username (3-32 lowercase letters, numbers or underscores)" });
@@ -153,7 +154,11 @@ api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (
   if ((!content && !Array.isArray(req.body.attachments)) || content.length > 10000) return res.status(400).json({ error: "Message content or attachments are required; content max 10000 characters" });
   const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
   if (!channel) return res.status(404).json({ error: "Text channel not found" });
-  const attachments = validateAttachments(req.body.attachments);\n  if (attachments === null || (!content && attachments.length === 0)) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });\n  const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;\n  if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return res.status(404).json({ error: "Reply target not found" });\n  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "" } });
+  const attachments = validateAttachments(req.body.attachments);
+  if (attachments === null || (!content && attachments.length === 0)) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });
+  const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;
+  if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return res.status(404).json({ error: "Reply target not found" });
+  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "" } });
   const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
   req.app.get("io").to(channel.id).emit("message:new", payload);
   req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
@@ -272,8 +277,10 @@ api.post("/servers", asyncHandler(async (req, res) => {
   if (!Array.isArray(req.bot.installs) || !req.bot.installs.some(x => (x.permissions || []).includes("CREATE_SERVER"))) return res.status(403).json({ error: "Missing bot permission", required: "CREATE_SERVER" });
   const name = String(req.body.name || "").trim();
   if (name.length < 2 || name.length > 100) return res.status(400).json({ error: "Server name must be 2-100 characters" });
+  const createGrant = req.bot.installs.find(x => Array.isArray(x.permissions) && x.permissions.includes("CREATE_SERVER"));
   const server = await prisma.server.create({ data: { name, description: req.body.description ? String(req.body.description).slice(0, 2000) : null, ownerId: req.bot.ownerId, members: { create: { userId: req.bot.ownerId } }, channels: { create: [{ name: "general", type: "TEXT" }, { name: "voice", type: "VOICE" }] } }, include: { channels: true } });
-  res.status(201).json({ server });
+  await prisma.botInstall.create({ data: { botId: req.bot.id, serverId: server.id, permissions: createGrant.permissions } });
+  res.status(201).json({ server, botInstalled: true, permissions: createGrant.permissions });
 }));
 api.post("/servers/:serverId/members/:userId", asyncHandler(async (req, res) => {
   if (!(await requireScope(req, res, req.params.serverId, "ADD_MEMBERS"))) return;
@@ -292,5 +299,6 @@ api.delete("/servers/:serverId/members/:userId", asyncHandler(async (req, res) =
   req.app.get("io").to("server:" + req.params.serverId).emit("server:member-removed", { serverId: req.params.serverId, userId: req.params.userId, byBotId: req.bot.id });
   res.json({ success: true });
 }));
-\nrouter.use("/v1", api);
+
+router.use("/v1", api);
 module.exports = router;
