@@ -247,7 +247,7 @@ io.on("connection", socket => {
   }
 
   // Stream events are WebRTC signaling only; the client still needs a media transport/SFU for production streaming.
-  socket.on("stream:start", payload => {
+  socket.on("stream:start", async payload => {
     if (!payload || typeof payload.channelId !== "string" || !joinedVoiceChannels.has(payload.channelId)) return;
     const streamId = typeof payload.streamId === "string" ? payload.streamId.slice(0, 100) : socket.id;
     socket.to(payload.channelId).emit("stream:started", { channelId: payload.channelId, streamId, userId: socket.userId, kind: payload.kind === "screen" ? "screen" : "camera" });
