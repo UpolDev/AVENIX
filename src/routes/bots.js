@@ -5,7 +5,7 @@ const { auth } = require("../middleware/auth");
 const { botAuth } = require("../middleware/botAuth");
 const asyncHandler = require("../utils/asyncHandler");
 router.use((req, res, next) => req.path.startsWith("/v1") ? next() : auth(req, res, next));
-const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS"]);
+const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS", "REACT_MESSAGES", "JOIN_VOICE", "STREAM", "CREATE_SERVER", "ADD_MEMBERS", "KICK_MEMBERS"]);
 
 function makeToken() {
   const secret = crypto.randomBytes(36).toString("hex");
@@ -127,7 +127,7 @@ api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (
   if (!content || content.length > 10000) return res.status(400).json({ error: "Message must be 1-10000 characters" });
   const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
   if (!channel) return res.status(404).json({ error: "Text channel not found" });
-  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, content: "[" + req.bot.name + "] " + content } });
+  const attachments = validateAttachments(req.body.attachments);\n  if (attachments === null) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });\n  const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;\n  if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return res.status(404).json({ error: "Reply target not found" });\n  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "" } });
   const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
   req.app.get("io").to(channel.id).emit("message:new", payload);
   req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
@@ -185,5 +185,86 @@ api.post("/servers/:serverId/members/:userId/mute", asyncHandler(async (req, res
   res.json({ success: true, ...payload });
 }));
 
-router.use("/v1", api);
+
+// Message replies, rich attachments and reactions.
+api.post("/servers/:serverId/channels/:channelId/messages/:messageId/reactions", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "REACT_MESSAGES"))) return;
+  const emoji = String(req.body.emoji || "").trim();
+  if (!emoji || emoji.length > 32) return res.status(400).json({ error: "emoji must be 1-32 characters" });
+  const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId }, deletedAt: null }, select: { id: true, channelId: true } });
+  if (!message) return res.status(404).json({ error: "Message not found" });
+  const reaction = await prisma.messageReaction.upsert({
+    where: { messageId_userId_emoji: { messageId: message.id, userId: req.bot.ownerId, emoji } },
+    create: { messageId: message.id, userId: req.bot.ownerId, botId: req.bot.id, emoji },
+    update: { botId: req.bot.id }
+  });
+  req.app.get("io").to(message.channelId).emit("message:reaction", { messageId: message.id, emoji, botId: req.bot.id, action: "add" });
+  res.status(201).json({ reaction });
+}));
+api.delete("/servers/:serverId/channels/:channelId/messages/:messageId/reactions/:emoji", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "REACT_MESSAGES"))) return;
+  const emoji = decodeURIComponent(req.params.emoji);
+  const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId } }, select: { id: true, channelId: true } });
+  if (!message) return res.status(404).json({ error: "Message not found" });
+  await prisma.messageReaction.deleteMany({ where: { messageId: message.id, userId: req.bot.ownerId, emoji, botId: req.bot.id } });
+  req.app.get("io").to(message.channelId).emit("message:reaction", { messageId: message.id, emoji, botId: req.bot.id, action: "remove" });
+  res.json({ success: true });
+}));
+
+// Send and reply. Attachments are metadata references to already-uploaded HTTPS assets;
+// binary uploads remain on the normal media upload endpoint.
+api.post("/servers/:serverId/channels/:channelId/messages/:messageId/reply", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "SEND_MESSAGES"))) return;
+  const parent = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId }, deletedAt: null }, select: { id: true } });
+  if (!parent) return res.status(404).json({ error: "Reply target not found" });
+  const content = String(req.body.content || "").trim();
+  if (!content && !Array.isArray(req.body.attachments)) return res.status(400).json({ error: "content or attachments required" });
+  const attachments = validateAttachments(req.body.attachments);
+  if (attachments === null) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });
+  const message = await prisma.message.create({ data: { channelId: req.params.channelId, authorId: req.bot.ownerId, botId: req.bot.id, replyToId: parent.id, content: content.slice(0, 10000), attachments } });
+  const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
+  req.app.get("io").to(message.channelId).emit("message:new", payload);
+  res.status(201).json({ message: payload });
+}));
+function validateAttachments(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 10) return null;
+  const allowed = new Set(["image", "video", "audio", "file", "gif", "document"]);
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    if (typeof item.url !== "string" || !/^https:\/\//i.test(item.url) || item.url.length > 2048) return null;
+    if (item.name !== undefined && String(item.name).length > 255) return null;
+    if (item.mimeType !== undefined && String(item.mimeType).length > 150) return null;
+    if (item.type !== undefined && !allowed.has(String(item.type).toLowerCase())) return null;
+    if (item.sizeBytes !== undefined && (!Number.isSafeInteger(Number(item.sizeBytes)) || Number(item.sizeBytes) < 0)) return null;
+  }
+  return value.map(x => ({ url: x.url, name: x.name ? String(x.name) : null, mimeType: x.mimeType ? String(x.mimeType) : null, type: x.type ? String(x.type).toLowerCase() : "file", sizeBytes: x.sizeBytes == null ? null : Number(x.sizeBytes) }));
+}
+
+// Create a server as the bot owner's behalf and manage its member list.
+api.post("/servers", asyncHandler(async (req, res) => {
+  if (!Array.isArray(req.bot.installs) || !req.bot.installs.some(x => (x.permissions || []).includes("CREATE_SERVER"))) return res.status(403).json({ error: "Missing bot permission", required: "CREATE_SERVER" });
+  const name = String(req.body.name || "").trim();
+  if (name.length < 2 || name.length > 100) return res.status(400).json({ error: "Server name must be 2-100 characters" });
+  const server = await prisma.server.create({ data: { name, description: req.body.description ? String(req.body.description).slice(0, 2000) : null, ownerId: req.bot.ownerId, members: { create: { userId: req.bot.ownerId } }, channels: { create: [{ name: "general", type: "TEXT" }, { name: "voice", type: "VOICE" }] } }, include: { channels: true } });
+  res.status(201).json({ server });
+}));
+api.post("/servers/:serverId/members/:userId", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "ADD_MEMBERS"))) return;
+  const user = await prisma.user.findUnique({ where: { id: req.params.userId }, select: { id: true, isActive: true } });
+  if (!user || !user.isActive) return res.status(404).json({ error: "User not found" });
+  const member = await prisma.serverMember.upsert({ where: { serverId_userId: { serverId: req.params.serverId, userId: user.id } }, create: { serverId: req.params.serverId, userId: user.id }, update: {} });
+  req.app.get("io").to("server:" + req.params.serverId).emit("server:member-added", { serverId: req.params.serverId, userId: user.id });
+  res.status(201).json({ member: { id: member.id, serverId: member.serverId, userId: member.userId } });
+}));
+api.delete("/servers/:serverId/members/:userId", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "KICK_MEMBERS"))) return;
+  const server = await prisma.server.findUnique({ where: { id: req.params.serverId }, select: { ownerId: true } });
+  if (!server) return res.status(404).json({ error: "Server not found" });
+  if (server.ownerId === req.params.userId || req.bot.ownerId === req.params.userId) return res.status(403).json({ error: "Cannot remove the server owner or bot owner" });
+  await prisma.serverMember.deleteMany({ where: { serverId: req.params.serverId, userId: req.params.userId } });
+  req.app.get("io").to("server:" + req.params.serverId).emit("server:member-removed", { serverId: req.params.serverId, userId: req.params.userId, byBotId: req.bot.id });
+  res.json({ success: true });
+}));
+\nrouter.use("/v1", api);
 module.exports = router;
