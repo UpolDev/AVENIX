@@ -89,6 +89,65 @@ io.on("connection", socket => {
     } catch (error) { console.error("channel:join error", error); }
   });
 
+
+  // Socket-first send path: avoids a second HTTP round trip; clients should still use clientNonce for safe retries.
+  socket.on("message:send", async (payload, acknowledge) => {
+    const ack = typeof acknowledge === "function" ? acknowledge : () => {};
+    try {
+      if (!payload || typeof payload !== "object" || typeof payload.channelId !== "string") return ack({ ok: false, error: "channelId is required" });
+      const content = typeof payload.content === "string" ? payload.content.trim() : "";
+      if (!content || content.length > 10000) return ack({ ok: false, error: "Message must be 1-10000 characters" });
+      const channel = await prisma.channel.findUnique({ where: { id: payload.channelId }, select: { id: true, type: true, serverId: true, slowmodeSeconds: true } });
+      if (!channel || channel.type === "VOICE") return ack({ ok: false, error: "Text channel not found" });
+      if (channel.serverId) {
+        const member = await prisma.serverMember.findUnique({ where: { serverId_userId: { serverId: channel.serverId, userId: socket.userId } } });
+        if (!member) return ack({ ok: false, error: "Channel access denied" });
+        if (member.mutedAt && (!member.mutedUntil || member.mutedUntil > new Date())) return ack({ ok: false, error: "You are muted in this server", mutedUntil: member.mutedUntil });
+        if (channel.slowmodeSeconds > 0) {
+          const last = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: socket.userId, deletedAt: null }, orderBy: { createdAt: "desc" }, select: { createdAt: true } });
+          const wait = last ? Math.ceil((last.createdAt.getTime() + channel.slowmodeSeconds * 1000 - Date.now()) / 1000) : 0;
+          if (wait > 0) return ack({ ok: false, error: "Channel slowmode is active", retryAfterSeconds: wait });
+        }
+      } else {
+        const participant = await prisma.channelParticipant.findUnique({ where: { channelId_userId: { channelId: channel.id, userId: socket.userId } } });
+        if (!participant) return ack({ ok: false, error: "Conversation access denied" });
+        const others = await prisma.channelParticipant.findMany({ where: { channelId: channel.id, userId: { not: socket.userId } }, select: { userId: true } });
+        const blocked = others.length ? await prisma.userBlock.findFirst({ where: { OR: others.flatMap(row => [
+          { blockerId: socket.userId, blockedId: row.userId },
+          { blockerId: row.userId, blockedId: socket.userId }
+        ]) }, select: { id: true } }) : null;
+        if (blocked) return ack({ ok: false, error: "Conversation unavailable" });
+      }
+      const clientNonce = typeof payload.clientNonce === "string" ? payload.clientNonce.slice(0, 100) : null;
+      if (clientNonce) {
+        const previous = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: socket.userId, clientNonce }, include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } } } });
+        if (previous) return ack({ ok: true, duplicate: true, message: previous });
+      }
+      const replyToId = typeof payload.replyToId === "string" ? payload.replyToId : null;
+      if (replyToId) {
+        const parent = await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } });
+        if (!parent) return ack({ ok: false, error: "Reply target not found in this channel" });
+      }
+      let message;
+      try {
+        message = await prisma.message.create({
+          data: { channelId: channel.id, authorId: socket.userId, content, replyToId, clientNonce },
+          include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyTo: { select: { id: true, content: true, authorId: true, createdAt: true } }, reactions: true }
+        });
+      } catch (error) {
+        if (error.code !== "P2002" || !clientNonce) throw error;
+        message = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: socket.userId, clientNonce }, include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } } } });
+        return ack({ ok: true, duplicate: true, message });
+      }
+      io.to(channel.id).emit("message:new", message);
+      if (channel.serverId) botIo.to("server:" + channel.serverId).emit("message:new", message);
+      ack({ ok: true, message, acknowledgedAt: new Date().toISOString() });
+    } catch (error) {
+      console.error("message:send error", error);
+      ack({ ok: false, error: "Message could not be sent" });
+    }
+  });
+
   socket.on("channel:leave", async channelId => {
     if (typeof channelId !== "string") return;
     const channel = await prisma.channel.findUnique({ where: { id: channelId }, select: { type: true } }).catch(() => null);
