@@ -88,13 +88,20 @@ router.post("/:channelId", asyncHandler(async (req, res) => {
 
 router.patch("/:messageId", asyncHandler(async (req, res) => {
   const message = await prisma.message.findUnique({ where: { id: req.params.messageId } });
-  if (!message || message.authorId !== req.user.id || message.deletedAt || !(await canAccessChannel(message.channelId, req.user.id))) return res.status(404).json({ error: "Message not found" });
-  const content = String(req.body.content || "").trim();
-  const mediaUrl = req.body.mediaUrl == null ? null : String(req.body.mediaUrl);
-  const mediaType = req.body.mediaType == null ? null : String(req.body.mediaType);
-  const mediaDurationMs = req.body.mediaDurationMs == null ? null : Number(req.body.mediaDurationMs);
-  if ((!content && !mediaUrl) || content.length > 10000) return res.status(400).json({ error: "Invalid message content" });
-  const updated = await prisma.message.update({ where: { id: message.id }, data: { content, editedAt: new Date() } });
+  if (!message || message.authorId !== req.user.id || message.botId || message.deletedAt || !(await canAccessChannel(message.channelId, req.user.id))) return res.status(404).json({ error: "Message not found" });
+  if (message.botId) return res.status(403).json({ error: "Bot messages must be edited by their bot token" });
+  const content = req.body.content === undefined ? message.content : String(req.body.content || "").trim();
+  const mediaUrl = req.body.mediaUrl === undefined ? message.mediaUrl : (req.body.mediaUrl == null ? null : String(req.body.mediaUrl));
+  const mediaType = req.body.mediaType === undefined ? message.mediaType : (req.body.mediaType == null ? null : String(req.body.mediaType));
+  const mediaDurationMs = req.body.mediaDurationMs === undefined ? message.mediaDurationMs : (req.body.mediaDurationMs == null ? null : Number(req.body.mediaDurationMs));
+  let attachments = message.attachments;
+  if (req.body.attachments !== undefined) {
+    if (!Array.isArray(req.body.attachments) || req.body.attachments.length > 10) return res.status(400).json({ error: "attachments must be an array with up to 10 items" });
+    if (req.body.attachments.some(item => !item || typeof item.url !== "string" || !/^https:\/\//i.test(item.url) || item.url.length > 2048)) return res.status(400).json({ error: "Each attachment requires a valid HTTPS URL" });
+    attachments = req.body.attachments;
+  }
+  if ((!content && !mediaUrl && (!Array.isArray(attachments) || attachments.length === 0)) || content.length > 10000) return res.status(400).json({ error: "Invalid message content" });
+  const updated = await prisma.message.update({ where: { id: message.id }, data: { content, mediaUrl, mediaType, mediaDurationMs: Number.isFinite(mediaDurationMs) ? mediaDurationMs : null, attachments, editedAt: new Date() } });
   req.app.get("io").to(message.channelId).emit("message:updated", updated);
   const parentChannel = await prisma.channel.findUnique({ where: { id: message.channelId }, select: { serverId: true } });
   if (parentChannel?.serverId) req.app.get("botIo").to("server:" + parentChannel.serverId).emit("message:updated", updated);
@@ -104,7 +111,7 @@ router.patch("/:messageId", asyncHandler(async (req, res) => {
 router.delete("/:messageId", asyncHandler(async (req, res) => {
   const message = await prisma.message.findUnique({ where: { id: req.params.messageId } });
   if (!message || message.deletedAt || !(await canAccessChannel(message.channelId, req.user.id))) return res.status(404).json({ error: "Message not found" });
-  let canUnsend = message.authorId === req.user.id;
+  let canUnsend = message.authorId === req.user.id && !message.botId;
   if (!canUnsend) {
     const channel = await prisma.channel.findUnique({ where: { id: message.channelId }, include: { server: { select: { ownerId: true } } } });
     canUnsend = channel?.server?.ownerId === req.user.id;
@@ -163,8 +170,8 @@ router.post("/:messageId/bump", asyncHandler(async (req, res) => {
 
 router.get("/:channelId/bumped", asyncHandler(async (req, res) => {
   if (!(await canAccessChannel(req.params.channelId, req.user.id))) return res.status(403).json({ error: "Channel access denied" });
-  const messages = await prisma.message.findMany({ where: { channelId: req.params.channelId, deletedAt: null, bumpedAt: { not: null } }, orderBy: { bumpedAt: "desc" }, take: 50, include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, _count: { select: { bumps: true } } } });
-  res.json({ messages: messages.map(message => ({ ...message, bumpCount: message._count.bumps })) });
+  const messages = await prisma.message.findMany({ where: { channelId: req.params.channelId, deletedAt: null, bumpedAt: { not: null } }, orderBy: { bumpedAt: "desc" }, take: 50, include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, _count: { select: { bumps: true, botBumps: true } } } });
+  res.json({ messages: messages.map(message => ({ ...message, bumpCount: message._count.bumps + message._count.botBumps })) });
 }));
 
 router.get("/:channelId/pinned", asyncHandler(async (req, res) => {
