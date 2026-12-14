@@ -69,6 +69,9 @@ model User {
   blocksReceived      UserBlock[] @relation("Blocked")
   bookmarks           MessageBookmark[]
   channelReadStates   ChannelReadState[]
+  notes               Note[]
+  stories             Story[]
+  bots                Bot[] @relation("BotOwner")
   @@index([createdAt])
   @@index([isActive, createdAt])
 }
@@ -85,6 +88,8 @@ model Server {
   members     ServerMember[]
   channels    Channel[]
   invites     ServerInvite[]
+  botInstalls BotInstall[]
+  botInstallInvites BotInstallInvite[]
   @@index([ownerId])
   @@index([createdAt])
 }
@@ -127,6 +132,7 @@ model Message {
   replyToId String?
   createdAt DateTime @default(now())
   editedAt  DateTime?
+  clientNonce String? @db.VarChar(100)
   deletedAt DateTime?
   channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
   author    User @relation(fields: [authorId], references: [id])
@@ -143,6 +149,7 @@ model Message {
   bumps     MessageBump[]
   pinnedById String?
   pinnedBy  User? @relation("MessagePinner", fields: [pinnedById], references: [id], onDelete: SetNull)
+  @@unique([channelId, authorId, clientNonce])
   @@index([channelId, createdAt, id])
   @@index([authorId, createdAt])
   @@index([deletedAt])
@@ -374,4 +381,85 @@ model MediaAsset {
   owner       User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   @@index([ownerId, createdAt])
   @@index([expiresAt, deletedAt])
+}
+
+
+model Note {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  content   String   @db.VarChar(280)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
+}
+
+model Story {
+  id        String   @id @default(cuid())
+  userId    String
+  mediaUrl  String
+  mediaType String   @default("IMAGE")
+  caption   String?  @db.VarChar(500)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+}
+
+model Bot {
+  id          String   @id @default(cuid())
+  ownerId     String
+  name        String   @db.VarChar(80)
+  username    String   @unique @db.VarChar(80)
+  description String?  @db.VarChar(500)
+  avatarUrl   String?
+  bannerUrl   String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  owner       User     @relation("BotOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  tokens      BotToken[]
+  installs    BotInstall[]
+  invites     BotInstallInvite[]
+  @@unique([ownerId, name])
+  @@index([ownerId, createdAt])
+}
+
+model BotToken {
+  id         String   @id @default(cuid())
+  botId      String
+  tokenHash  String   @unique
+  tokenPrefix String @db.VarChar(40)
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  bot        Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  @@index([botId, revokedAt])
+}
+
+model BotInstall {
+  id          String   @id @default(cuid())
+  botId       String
+  serverId    String
+  permissions Json
+  installedAt DateTime @default(now())
+  bot         Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  server      Server   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  @@unique([botId, serverId])
+  @@index([serverId])
+}
+
+model BotInstallInvite {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  botId     String
+  ownerId   String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
 }
