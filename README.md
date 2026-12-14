@@ -38,7 +38,9 @@ Create a bot with `POST /api/bots` using a user JWT. The response includes a one
 
 Create an install link with `POST /api/bots/:botId/install-link`. The signed-in bot owner can fetch their own server list from `GET /api/bots/install/:code/servers` and select a server using `POST /api/bots/install/:code` with `serverId` and a list of permissions. Only servers owned by the signed-in user are eligible.
 
-Bot API base: `/api/bots/v1`. Authenticate with `Authorization: Bot avenix_bot-token--YOUR_TOKEN`. Available scopes include `VIEW_SERVER`, `VIEW_CHANNELS`, `VIEW_MEMBERS`, `READ_MESSAGES`, and `SEND_MESSAGES`.
+Bot API base: `/api/bots/v1`. Authenticate with `Authorization: Bot avenix_bot-token--YOUR_TOKEN`. Available scopes include `VIEW_SERVER`, `VIEW_CHANNELS`, `VIEW_MEMBERS`, `READ_MESSAGES`, `SEND_MESSAGES`, `MANAGE_MESSAGES`, `MANAGE_CHANNELS`, and `MODERATE_MEMBERS`. Bot sockets only subscribe to message events for installations granted `READ_MESSAGES`.
+
+Additional bot operations include channel create/edit/delete (`MANAGE_CHANNELS`), message delete (`MANAGE_MESSAGES`), and timed server mute (`MODERATE_MEMBERS`).
 
 ### cURL example
 
