@@ -13,6 +13,9 @@ const reportRoutes = require("./routes/reports");
 const dmRoutes = require("./routes/dm");
 const privacyRoutes = require("./routes/privacy");
 const mediaRoutes = require("./routes/media");
+const noteRoutes = require("./routes/notes");
+const storyRoutes = require("./routes/stories");
+const botRoutes = require("./routes/bots");
 const path = require("path");
 const app = express();
 app.disable("x-powered-by");
@@ -59,6 +62,9 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/dm", dmRoutes);
 app.use("/api/privacy", privacyRoutes);
 app.use("/api/media", mediaRoutes);
+app.use("/api/notes", noteRoutes);
+app.use("/api/stories", storyRoutes);
+app.use("/api/bots", botRoutes);
 app.get("/api", (_req, res) => res.json({ name: process.env.APP_NAME || "AVENIX", version: require("../package.json").version, docs: "/api/docs", health: "/api/health" }));
 app.get("/api/docs", (_req, res) => res.json({
   name: process.env.APP_NAME || "AVENIX",
@@ -76,6 +82,9 @@ app.get("/api/docs", (_req, res) => res.json({
     notifications: ["GET /api/notifications", "PATCH /api/notifications/:id/read", "POST /api/notifications/read-all", "DELETE /api/notifications/:id"],
     reports: ["POST /api/reports"],
     media: ["POST /api/media/upload (multipart: file, purpose, optional channelId/serverId/expiresInSeconds)", "DELETE /api/media/:id"],
+    notes: ["GET /api/notes", "PUT /api/notes/me", "PATCH /api/notes/me", "DELETE /api/notes/me (24-hour expiry)"],
+    stories: ["GET /api/stories", "POST /api/stories", "PATCH /api/stories/:id", "DELETE /api/stories/:id (24-hour expiry)"],
+    bots: ["POST /api/bots", "GET /api/bots", "PATCH /api/bots/:botId", "POST /api/bots/:botId/token/regenerate", "POST /api/bots/:botId/install-link", "GET /api/bots/install/:code/servers", "POST /api/bots/install/:code", "DELETE /api/bots/:botId/servers/:serverId", "Bot API: /api/bots/v1/* (Authorization: Bot avenix_bot-token--...)", "Bot API: GET /api/bots/v1/servers/:serverId/channels", "Bot API: POST /api/bots/v1/servers/:serverId/channels/:channelId/messages"],
   }
 }));
 app.use(/^\/api\//, (_req, res) => res.status(404).json({ error: "API route not found" }));
