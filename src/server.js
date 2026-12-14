@@ -240,7 +240,7 @@ io.on("connection", socket => {
       if (channel?.serverId) {
         const installs = await prisma.botInstall.findMany({ where: { serverId: channel.serverId }, select: { botId: true, permissions: true } });
         for (const install of installs) if (Array.isArray(install.permissions) && install.permissions.includes("JOIN_VOICE")) {
-          botIo.to("bot:" + install.botId).emit(eventName, { channelId: payload.channelId, fromUserId: socket.userId, signal });
+          botIo.to("bot-voice:" + channel.serverId + ":" + payload.channelId).emit(eventName, { channelId: payload.channelId, fromUserId: socket.userId, signal });
         }
       }
     });
@@ -255,7 +255,7 @@ io.on("connection", socket => {
     if (channel?.serverId) {
       const installs = await prisma.botInstall.findMany({ where: { serverId: channel.serverId }, select: { botId: true, permissions: true } });
       for (const install of installs) if (Array.isArray(install.permissions) && install.permissions.includes("STREAM")) {
-        botIo.to("bot:" + install.botId).emit("stream:started", { channelId: payload.channelId, streamId, userId: socket.userId, kind: payload.kind === "screen" ? "screen" : "camera" });
+        botIo.to("bot-stream:" + channel.serverId + ":" + payload.channelId).emit("stream:started", { channelId: payload.channelId, streamId, userId: socket.userId, kind: payload.kind === "screen" ? "screen" : "camera" });
       }
     }
   });
@@ -266,7 +266,7 @@ io.on("connection", socket => {
     if (channel?.serverId) {
       const installs = await prisma.botInstall.findMany({ where: { serverId: channel.serverId }, select: { botId: true, permissions: true } });
       for (const install of installs) if (Array.isArray(install.permissions) && install.permissions.includes("STREAM")) {
-        botIo.to("bot:" + install.botId).emit("stream:signal", { channelId: payload.channelId, fromUserId: socket.userId, signal: payload.signal });
+        botIo.to("bot-stream:" + channel.serverId + ":" + payload.channelId).emit("stream:signal", { channelId: payload.channelId, fromUserId: socket.userId, signal: payload.signal });
       }
     }
   });
