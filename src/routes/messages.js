@@ -65,12 +65,25 @@ router.post("/:channelId", asyncHandler(async (req, res) => {
     const parent = await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } });
     if (!parent) return res.status(400).json({ error: "Reply target must be an existing message in this channel" });
   }
-  const message = await prisma.message.create({
-    data: { content: content || (mediaType === "AUDIO" ? "Voice message" : "Attachment"), mediaUrl, mediaType, mediaDurationMs: Number.isFinite(mediaDurationMs) ? mediaDurationMs : null, channelId: req.params.channelId, authorId: req.user.id, replyToId },
+  const clientNonce = req.body.clientNonce == null ? null : String(req.body.clientNonce).slice(0, 100);
+  if (clientNonce) {
+    const previous = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: req.user.id, clientNonce }, include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, replyTo: true, reactions: true } });
+    if (previous) return res.json({ message: previous, duplicate: true });
+  }
+  let message;
+  try {
+    message = await prisma.message.create({
+    data: { content: content || (mediaType === "AUDIO" ? "Voice message" : "Attachment"), mediaUrl, mediaType, mediaDurationMs: Number.isFinite(mediaDurationMs) ? mediaDurationMs : null, channelId: req.params.channelId, authorId: req.user.id, replyToId, clientNonce },
     include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, replyTo: { select: { id: true, content: true, authorId: true, createdAt: true } }, reactions: true }
-  });
+    });
+  } catch (error) {
+    if (error.code !== "P2002" || !clientNonce) throw error;
+    message = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: req.user.id, clientNonce }, include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, replyTo: true, reactions: true } });
+    return res.json({ message, duplicate: true });
+  }
   req.app.get("io").to(req.params.channelId).emit("message:new", message);
-  res.status(201).json({ message });
+  req.app.get("botIo").to("server:" + (channel.serverId || "")).emit("message:new", { ...message, channelId: channel.id });
+  res.status(201).json({ message, acknowledgedAt: new Date().toISOString() });
 }));
 
 router.patch("/:messageId", asyncHandler(async (req, res) => {
@@ -83,6 +96,8 @@ router.patch("/:messageId", asyncHandler(async (req, res) => {
   if ((!content && !mediaUrl) || content.length > 10000) return res.status(400).json({ error: "Invalid message content" });
   const updated = await prisma.message.update({ where: { id: message.id }, data: { content, editedAt: new Date() } });
   req.app.get("io").to(message.channelId).emit("message:updated", updated);
+  const parentChannel = await prisma.channel.findUnique({ where: { id: message.channelId }, select: { serverId: true } });
+  if (parentChannel?.serverId) req.app.get("botIo").to("server:" + parentChannel.serverId).emit("message:updated", updated);
   res.json({ message: updated });
 }));
 
@@ -97,6 +112,8 @@ router.delete("/:messageId", asyncHandler(async (req, res) => {
   if (!canUnsend) return res.status(403).json({ error: "You can only unsend your own messages" });
   const updated = await prisma.message.update({ where: { id: message.id }, data: { deletedAt: new Date(), content: "[deleted]" } });
   req.app.get("io").to(message.channelId).emit("message:deleted", { id: updated.id, channelId: updated.channelId });
+  const parentChannel = await prisma.channel.findUnique({ where: { id: message.channelId }, select: { serverId: true } });
+  if (parentChannel?.serverId) req.app.get("botIo").to("server:" + parentChannel.serverId).emit("message:deleted", { id: updated.id, channelId: updated.channelId });
   res.json({ success: true });
 }));
 
