@@ -121,6 +121,7 @@ model Channel {
   messages  Message[]
   participants ChannelParticipant[]
   readStates ChannelReadState[]
+  botReadStates BotChannelReadState[]
   @@index([serverId])
 }
 
@@ -267,6 +268,17 @@ model AccountActionOtp {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([userId, purpose])
   @@index([expiresAt])
+}
+
+model BotChannelReadState {
+  id         String   @id @default(cuid())
+  channelId  String
+  botId      String
+  lastReadAt DateTime @default(now())
+  channel    Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  bot        Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  @@unique([channelId, botId])
+  @@index([botId, lastReadAt])
 }
 
 model MessageReaction {
@@ -454,6 +466,7 @@ model Bot {
   messages    Message[]
   reactions   BotReaction[]
   bumps       BotBump[]
+  readStates  BotChannelReadState[]
   invites     BotInstallInvite[]
   @@unique([ownerId, name])
   @@index([ownerId, createdAt])
