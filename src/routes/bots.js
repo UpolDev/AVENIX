@@ -162,6 +162,7 @@ api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (
   const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
   req.app.get("io").to(channel.id).emit("message:new", payload);
   req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
+  req.app.get("botIo").to("server:" + req.params.serverId).emit("message:new", payload);
   res.status(201).json({ message: payload });
 }));
 
@@ -255,6 +256,7 @@ api.post("/servers/:serverId/channels/:channelId/messages/:messageId/reply", asy
   const message = await prisma.message.create({ data: { channelId: req.params.channelId, authorId: req.bot.ownerId, botId: req.bot.id, replyToId: parent.id, content: content.slice(0, 10000), attachments } });
   const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
   req.app.get("io").to(message.channelId).emit("message:new", payload);
+  req.app.get("botIo").to("server:" + req.params.serverId).emit("message:new", payload);
   res.status(201).json({ message: payload });
 }));
 function validateAttachments(value) {
