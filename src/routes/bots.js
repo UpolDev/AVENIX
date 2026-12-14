@@ -150,10 +150,10 @@ api.get("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (r
 api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (req, res) => {
   if (!(await requireScope(req, res, req.params.serverId, "SEND_MESSAGES"))) return;
   const content = String(req.body.content || "").trim();
-  if (!content || content.length > 10000) return res.status(400).json({ error: "Message must be 1-10000 characters" });
+  if ((!content && !Array.isArray(req.body.attachments)) || content.length > 10000) return res.status(400).json({ error: "Message content or attachments are required; content max 10000 characters" });
   const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
   if (!channel) return res.status(404).json({ error: "Text channel not found" });
-  const attachments = validateAttachments(req.body.attachments);\n  if (attachments === null) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });\n  const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;\n  if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return res.status(404).json({ error: "Reply target not found" });\n  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "" } });
+  const attachments = validateAttachments(req.body.attachments);\n  if (attachments === null || (!content && attachments.length === 0)) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });\n  const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;\n  if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return res.status(404).json({ error: "Reply target not found" });\n  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "" } });
   const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
   req.app.get("io").to(channel.id).emit("message:new", payload);
   req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
