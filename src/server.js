@@ -70,7 +70,7 @@ botIo.on("connection", socket => {
     io.to(payload.channelId).emit("stream:started", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId, isBot: true });
     done({ ok: true, signalingOnly: true });
   });
-  socket.on("stream:signal", payload => {
+  socket.on("stream:signal", async payload => {
     if (!payload || !getInstall(payload.serverId, "STREAM") || typeof payload.channelId !== "string") return;
     const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
     io.to(payload.channelId).emit("stream:signal", { botId: socket.bot.id, from: socket.id, channelId: payload.channelId, signal: payload.signal, isBot: true });
@@ -251,6 +251,13 @@ io.on("connection", socket => {
     if (!payload || typeof payload.channelId !== "string" || !joinedVoiceChannels.has(payload.channelId)) return;
     const streamId = typeof payload.streamId === "string" ? payload.streamId.slice(0, 100) : socket.id;
     socket.to(payload.channelId).emit("stream:started", { channelId: payload.channelId, streamId, userId: socket.userId, kind: payload.kind === "screen" ? "screen" : "camera" });
+    const channel = await prisma.channel.findUnique({ where: { id: payload.channelId }, select: { serverId: true } });
+    if (channel?.serverId) {
+      const installs = await prisma.botInstall.findMany({ where: { serverId: channel.serverId }, select: { botId: true, permissions: true } });
+      for (const install of installs) if (Array.isArray(install.permissions) && install.permissions.includes("STREAM")) {
+        botIo.to("bot:" + install.botId).emit("stream:started", { channelId: payload.channelId, streamId, userId: socket.userId, kind: payload.kind === "screen" ? "screen" : "camera" });
+      }
+    }
   });
   socket.on("stream:signal", payload => {
     if (!payload || typeof payload.channelId !== "string" || !joinedVoiceChannels.has(payload.channelId) || !payload.signal || JSON.stringify(payload.signal).length > 50000) return;
