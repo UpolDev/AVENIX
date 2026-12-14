@@ -5,7 +5,7 @@ const { auth } = require("../middleware/auth");
 const { botAuth } = require("../middleware/botAuth");
 const asyncHandler = require("../utils/asyncHandler");
 router.use((req, res, next) => req.path.startsWith("/v1") ? next() : auth(req, res, next));
-const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS", "REACT_MESSAGES", "JOIN_VOICE", "STREAM", "CREATE_SERVER", "ADD_MEMBERS", "KICK_MEMBERS"]);
+const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS", "REACT_MESSAGES", "JOIN_VOICE", "STREAM", "CREATE_SERVER", "ADD_MEMBERS", "KICK_MEMBERS", "BUMP_MESSAGES"]);
 
 function makeToken() {
   const secret = crypto.randomBytes(36).toString("hex");
@@ -196,13 +196,32 @@ api.delete("/servers/:serverId/channels/:channelId", asyncHandler(async (req, re
   req.app.get("io").to("server:" + req.params.serverId).emit("channel:deleted", { channelId: channel.id, serverId: req.params.serverId });
   res.json({ success: true });
 }));
+api.patch("/servers/:serverId/channels/:channelId/messages/:messageId", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "SEND_MESSAGES"))) return;
+  const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId }, botId: req.bot.id, deletedAt: null } });
+  if (!message) return res.status(404).json({ error: "Bot message not found" });
+  const content = req.body.content === undefined ? message.content : String(req.body.content || "").trim();
+  const attachments = req.body.attachments === undefined ? message.attachments : validateAttachments(req.body.attachments);
+  if (attachments === null) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });
+  if ((!content && (!Array.isArray(attachments) || !attachments.length)) || content.length > 10000) return res.status(400).json({ error: "Invalid message content" });
+  const updated = await prisma.message.update({ where: { id: message.id }, data: { content, attachments, editedAt: new Date() } });
+  const payload = { ...updated, bot: safeBot(req.bot) };
+  req.app.get("io").to(message.channelId).emit("message:updated", payload);
+  req.app.get("botIo").to("server:" + req.params.serverId).emit("message:updated", payload);
+  res.json({ message: payload });
+}));
+
 api.delete("/servers/:serverId/channels/:channelId/messages/:messageId", asyncHandler(async (req, res) => {
-  if (!(await requireScope(req, res, req.params.serverId, "MANAGE_MESSAGES"))) return;
   const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId } } });
   if (!message || message.deletedAt) return res.status(404).json({ error: "Message not found" });
+  if (message.botId === req.bot.id) {
+    if (!(await requireScope(req, res, req.params.serverId, "SEND_MESSAGES"))) return;
+  } else if (!(await requireScope(req, res, req.params.serverId, "MANAGE_MESSAGES"))) return;
   const updated = await prisma.message.update({ where: { id: message.id }, data: { deletedAt: new Date(), content: "[deleted]" } });
-  req.app.get("io").to(message.channelId).emit("message:deleted", { id: updated.id, channelId: updated.channelId });
-  res.json({ success: true });
+  const payload = { id: updated.id, channelId: updated.channelId, deletedAt: updated.deletedAt };
+  req.app.get("io").to(message.channelId).emit("message:deleted", payload);
+  req.app.get("botIo").to("server:" + req.params.serverId).emit("message:deleted", payload);
+  res.json({ success: true, message: payload });
 }));
 api.post("/servers/:serverId/members/:userId/mute", asyncHandler(async (req, res) => {
   if (!(await requireScope(req, res, req.params.serverId, "MODERATE_MEMBERS"))) return;
@@ -217,6 +236,50 @@ api.post("/servers/:serverId/members/:userId/mute", asyncHandler(async (req, res
   res.json({ success: true, ...payload });
 }));
 
+
+
+// Bump a message once per bot, independently of human-user bumps.
+api.post("/servers/:serverId/channels/:channelId/messages/:messageId/bump", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "BUMP_MESSAGES"))) return;
+  const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId }, deletedAt: null }, select: { id: true, channelId: true } });
+  if (!message) return res.status(404).json({ error: "Message not found" });
+  try { await prisma.botBump.create({ data: { messageId: message.id, botId: req.bot.id } }); }
+  catch (error) { if (error.code === "P2002") return res.status(409).json({ error: "This bot already bumped this message" }); throw error; }
+  const [humanBumps, botBumps, updated] = await Promise.all([
+    prisma.messageBump.count({ where: { messageId: message.id } }),
+    prisma.botBump.count({ where: { messageId: message.id } }),
+    prisma.message.update({ where: { id: message.id }, data: { bumpedAt: new Date(), bumpCount: { increment: 1 } } })
+  ]);
+  const payload = { messageId: message.id, channelId: message.channelId, bumpCount: humanBumps + botBumps, bumpedAt: updated.bumpedAt, botId: req.bot.id };
+  req.app.get("io").to(message.channelId).emit("message:bumped", payload);
+  req.app.get("botIo").to("server:" + req.params.serverId).emit("message:bumped", payload);
+  res.status(201).json({ success: true, ...payload });
+}));
+api.get("/servers/:serverId/channels/:channelId/bumped", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "READ_MESSAGES"))) return;
+  const messages = await prisma.message.findMany({ where: { channelId: req.params.channelId, channel: { serverId: req.params.serverId }, deletedAt: null, bumpedAt: { not: null } }, take: 50, orderBy: { bumpedAt: "desc" }, include: { _count: { select: { bumps: true, botBumps: true } } } });
+  res.json({ messages: messages.map(m => ({ ...m, bumpCount: m._count.bumps + m._count.botBumps })) });
+}));
+api.post("/servers/:serverId/channels/:channelId/messages/:messageId/pin", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "MANAGE_MESSAGES"))) return;
+  const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId }, deletedAt: null } });
+  if (!message) return res.status(404).json({ error: "Message not found" });
+  const updated = await prisma.message.update({ where: { id: message.id }, data: { pinnedAt: new Date(), pinnedById: req.bot.ownerId } });
+  const payload = { messageId: updated.id, channelId: updated.channelId, pinnedAt: updated.pinnedAt, botId: req.bot.id };
+  req.app.get("io").to(message.channelId).emit("message:pinned", payload);
+  req.app.get("botIo").to("server:" + req.params.serverId).emit("message:pinned", payload);
+  res.json({ success: true, ...payload });
+}));
+api.delete("/servers/:serverId/channels/:channelId/messages/:messageId/pin", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "MANAGE_MESSAGES"))) return;
+  const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId } } });
+  if (!message || !message.pinnedAt) return res.status(404).json({ error: "Pinned message not found" });
+  await prisma.message.update({ where: { id: message.id }, data: { pinnedAt: null, pinnedById: null } });
+  const payload = { messageId: message.id, channelId: message.channelId, botId: req.bot.id };
+  req.app.get("io").to(message.channelId).emit("message:unpinned", payload);
+  req.app.get("botIo").to("server:" + req.params.serverId).emit("message:unpinned", payload);
+  res.json({ success: true, ...payload });
+}));
 
 // Message replies, rich attachments and reactions.
 api.post("/servers/:serverId/channels/:channelId/messages/:messageId/reactions", asyncHandler(async (req, res) => {
