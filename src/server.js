@@ -259,7 +259,7 @@ io.on("connection", socket => {
       }
     }
   });
-  socket.on("stream:signal", payload => {
+  socket.on("stream:signal", async payload => {
     if (!payload || typeof payload.channelId !== "string" || !joinedVoiceChannels.has(payload.channelId) || !payload.signal || JSON.stringify(payload.signal).length > 50000) return;
     socket.to(payload.channelId).emit("stream:signal", { channelId: payload.channelId, fromUserId: socket.userId, signal: payload.signal });
     const channel = await prisma.channel.findUnique({ where: { id: payload.channelId }, select: { serverId: true } });
