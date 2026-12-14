@@ -1,6 +1,6 @@
 {
   "name": "avenix-backend",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "AVENIX community, messaging and media backend",
   "main": "src/server.js",
