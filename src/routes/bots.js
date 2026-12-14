@@ -145,7 +145,7 @@ api.get("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (r
   if (!(await requireScope(req, res, req.params.serverId, "READ_MESSAGES"))) return;
   const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
   if (!channel) return res.status(404).json({ error: "Text channel not found" });
-  const messages = await prisma.message.findMany({ where: { channelId: channel.id, deletedAt: null }, take: 50, orderBy: { createdAt: "desc" }, select: { id: true, content: true, authorId: true, botId: true, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyToId: true, attachments: true, mediaUrl: true, mediaType: true, createdAt: true, editedAt: true } });
+  const messages = await prisma.message.findMany({ where: { channelId: channel.id, deletedAt: null }, take: 50, orderBy: { createdAt: "desc" }, select: { id: true, content: true, authorId: true, botId: true, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyToId: true, attachments: true, mediaUrl: true, mediaType: true, mediaDurationMs: true, createdAt: true, editedAt: true, pinnedAt: true, bumpedAt: true, bumpCount: true, reactions: { select: { emoji: true, userId: true } }, botReactions: { select: { emoji: true, botId: true } } } });
   res.json({ messages: messages.reverse() });
 }));
 api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (req, res) => {
@@ -158,7 +158,7 @@ api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (
   if (attachments === null || (!content && attachments.length === 0)) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });
   const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;
   if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return res.status(404).json({ error: "Reply target not found" });
-  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "" } });
+  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "", mediaUrl: req.body.mediaUrl && /^https:\/\//i.test(String(req.body.mediaUrl)) ? String(req.body.mediaUrl) : null, mediaType: req.body.mediaType ? String(req.body.mediaType).slice(0, 40) : null, mediaDurationMs: Number.isFinite(Number(req.body.mediaDurationMs)) ? Number(req.body.mediaDurationMs) : null } });
   const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
   req.app.get("io").to(channel.id).emit("message:new", payload);
   req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
@@ -239,6 +239,22 @@ api.post("/servers/:serverId/members/:userId/mute", asyncHandler(async (req, res
 
 
 // Bump a message once per bot, independently of human-user bumps.
+
+api.post("/servers/:serverId/channels/:channelId/read", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "READ_MESSAGES"))) return;
+  const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
+  if (!channel) return res.status(404).json({ error: "Text channel not found" });
+  const state = await prisma.botChannelReadState.upsert({
+    where: { channelId_botId: { channelId: channel.id, botId: req.bot.id } },
+    create: { channelId: channel.id, botId: req.bot.id, lastReadAt: new Date() },
+    update: { lastReadAt: new Date() }
+  });
+  const payload = { channelId: channel.id, botId: req.bot.id, lastReadAt: state.lastReadAt };
+  req.app.get("io").to(channel.id).emit("channel:read", payload);
+  req.app.get("botIo").to("server:" + req.params.serverId).emit("channel:read", payload);
+  res.json({ success: true, ...payload });
+}));
+
 api.post("/servers/:serverId/channels/:channelId/messages/:messageId/bump", asyncHandler(async (req, res) => {
   if (!(await requireScope(req, res, req.params.serverId, "BUMP_MESSAGES"))) return;
   const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId }, deletedAt: null }, select: { id: true, channelId: true } });
