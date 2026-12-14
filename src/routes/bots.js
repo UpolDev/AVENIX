@@ -145,7 +145,7 @@ api.get("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (r
   if (!(await requireScope(req, res, req.params.serverId, "READ_MESSAGES"))) return;
   const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
   if (!channel) return res.status(404).json({ error: "Text channel not found" });
-  const messages = await prisma.message.findMany({ where: { channelId: channel.id, deletedAt: null }, take: 50, orderBy: { createdAt: "desc" }, select: { id: true, content: true, authorId: true, createdAt: true, editedAt: true, mediaUrl: true } });
+  const messages = await prisma.message.findMany({ where: { channelId: channel.id, deletedAt: null }, take: 50, orderBy: { createdAt: "desc" }, select: { id: true, content: true, authorId: true, botId: true, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyToId: true, attachments: true, mediaUrl: true, mediaType: true, createdAt: true, editedAt: true } });
   res.json({ messages: messages.reverse() });
 }));
 api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (req, res) => {
