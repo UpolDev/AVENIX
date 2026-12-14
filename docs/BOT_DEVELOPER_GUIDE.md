@@ -82,7 +82,7 @@ curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/mess
 
 ### Send attachments
 
-The bot API accepts up to 10 attachment references per message. Upload the actual file through the AVENIX media upload endpoint first, then send its HTTPS URL and metadata. Supported metadata types include image, video, audio, GIF, document, and generic file; the MIME type and file extension are retained as metadata.
+The bot API accepts up to 10 attachment references per message. Upload the actual file through the AVENIX media upload endpoint first, then send its HTTPS URL and metadata. The `type` label can be any short identifier (for example image, video, audio, gif, document, archive, or binary); the MIME type and file extension are retained as metadata, so custom formats are supported.
 
 ```bash
 curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/messages" \
