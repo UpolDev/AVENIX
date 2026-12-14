@@ -35,6 +35,52 @@ botIo.on("connection", socket => {
   }
   socket.emit("bot:ready", { botId: socket.bot.id, servers: socket.bot.installs.map(x => x.serverId) });
   socket.on("bot:ping", () => socket.emit("bot:pong", { at: Date.now() }));
+  const getInstall = (serverId, scope) => {
+    const install = socket.bot.installs.find(x => x.serverId === serverId);
+    return install && Array.isArray(install.permissions) && install.permissions.includes(scope) ? install : null;
+  };
+  socket.on("voice:join", async (payload, ack) => {
+    const done = typeof ack === "function" ? ack : () => {};
+    try {
+      if (!payload || !getInstall(payload.serverId, "JOIN_VOICE")) return done({ ok: false, error: "Missing JOIN_VOICE permission" });
+      const channel = await prisma.channel.findFirst({ where: { id: payload.channelId, serverId: payload.serverId, type: "VOICE" }, select: { id: true } });
+      if (!channel) return done({ ok: false, error: "Voice channel not found" });
+      const room = "bot-voice:" + payload.serverId + ":" + payload.channelId;
+      await socket.join(room);
+      socket.to(room).emit("voice:bot-joined", { botId: socket.bot.id, socketId: socket.id });
+      done({ ok: true, channelId: channel.id, signalingOnly: true });
+    } catch { done({ ok: false, error: "Unable to join voice channel" }); }
+  });
+  socket.on("voice:signal", payload => {
+    if (!payload || !getInstall(payload.serverId, "JOIN_VOICE") || typeof payload.channelId !== "string") return;
+    const room = "bot-voice:" + payload.serverId + ":" + payload.channelId;
+    socket.to(room).emit("voice:signal", { botId: socket.bot.id, from: socket.id, signal: payload.signal });
+  });
+  socket.on("voice:leave", payload => {
+    if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string") return;
+    const room = "bot-voice:" + payload.serverId + ":" + payload.channelId;
+    socket.leave(room);
+    socket.to(room).emit("voice:bot-left", { botId: socket.bot.id, socketId: socket.id });
+  });
+  socket.on("stream:start", (payload, ack) => {
+    const done = typeof ack === "function" ? ack : () => {};
+    if (!payload || !getInstall(payload.serverId, "STREAM")) return done({ ok: false, error: "Missing STREAM permission" });
+    const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
+    socket.join(room);
+    socket.to(room).emit("stream:started", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId });
+    done({ ok: true, signalingOnly: true });
+  });
+  socket.on("stream:signal", payload => {
+    if (!payload || !getInstall(payload.serverId, "STREAM") || typeof payload.channelId !== "string") return;
+    const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
+    socket.to(room).emit("stream:signal", { botId: socket.bot.id, from: socket.id, signal: payload.signal });
+  });
+  socket.on("stream:stop", payload => {
+    if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string") return;
+    const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
+    socket.leave(room);
+    socket.to(room).emit("stream:stopped", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId });
+  });
 });
 
 io.use(async (socket, next) => {
