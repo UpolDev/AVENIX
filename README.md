@@ -23,14 +23,14 @@ After pulling this update, run `npm install`, `npm run db:generate`, and `npm ru
 
 ## Real-time messaging
 
-Connect to the default Socket.IO endpoint with the user's JWT in `auth.token`. Join a channel using `channel:join`; listen for `message:new`, `message:updated`, `message:deleted`, and `message:reactions`. For reliable retries, send a unique `clientNonce` with each message POST. Reusing the same nonce in the same channel by the same author returns the original message instead of inserting a duplicate.
+Connect to the default Socket.IO endpoint with the user's JWT in `auth.token`. Join a channel using `channel:join`; listen for `message:new`, `message:updated`, `message:deleted`, and `message:reactions`. For reliable retries, send a unique `clientNonce` with each message POST. Reusing the same nonce in the same channel by the same author returns the original message instead of inserting a duplicate. For lower-overhead text sends, emit Socket.IO `message:send` with `{ channelId, content, clientNonce, replyToId? }` and a Socket.IO acknowledgement callback; the acknowledgement is `{ ok: true, message }` or `{ ok: false, error }`. The sender also receives the normal `message:new` broadcast, so the client should deduplicate by message ID/client nonce.
 
 ## Notes and Stories
 
 - `GET /api/notes`, `PUT /api/notes/me`, `PATCH /api/notes/me`, `DELETE /api/notes/me`
 - `GET /api/stories`, `POST /api/stories`, `PATCH /api/stories/:id`, `DELETE /api/stories/:id`
 
-Both expire after 24 hours. A background cleanup removes expired rows; reads also filter expired records. Stories currently accept an HTTPS media URL; upload media first with the media endpoint.
+Both expire after 24 hours. A background cleanup removes expired rows; reads also filter expired records. Stories currently accept an HTTPS media URL; upload media first with the media endpoint and set `expiresInSeconds=86400` for the story media asset so its file is also eligible for cleanup.
 
 ## Bot accounts
 
