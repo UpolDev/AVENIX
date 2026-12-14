@@ -34,7 +34,7 @@ router.get("/:channelId", asyncHandler(async (req, res) => {
     take,
     ...(cursor ? { cursor: { id: String(cursor) }, skip: 1 } : {}),
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyTo: { select: { id: true, content: true, authorId: true, createdAt: true, deletedAt: true } }, reactions: { select: { emoji: true, userId: true } } }
+    include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyTo: { select: { id: true, content: true, authorId: true, createdAt: true, deletedAt: true } }, reactions: { select: { emoji: true, userId: true } }, botReactions: { select: { emoji: true, botId: true } } }
   });
   res.json({ messages: messages.reverse(), nextCursor: messages.length ? messages[0].id : null });
 }));
@@ -134,7 +134,11 @@ router.post("/:messageId/reactions", asyncHandler(async (req, res) => {
   const existing = await prisma.messageReaction.findUnique({ where: { messageId_userId_emoji: { messageId: message.id, userId: req.user.id, emoji } } });
   if (existing) await prisma.messageReaction.delete({ where: { id: existing.id } });
   else await prisma.messageReaction.create({ data: { messageId: message.id, userId: req.user.id, emoji } });
-  const reactions = await prisma.messageReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, userId: true } });
+  const [userReactions, botReactions] = await Promise.all([
+    prisma.messageReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, userId: true } }),
+    prisma.botReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, botId: true } })
+  ]);
+  const reactions = [...userReactions, ...botReactions];
   req.app.get("io").to(message.channelId).emit("message:reactions", { messageId: message.id, reactions });
   res.json({ success: true, added: !existing, reactions });
 }));
@@ -144,7 +148,11 @@ router.delete("/:messageId/reactions/:emoji", asyncHandler(async (req, res) => {
   const message = await prisma.message.findUnique({ where: { id: req.params.messageId }, select: { id: true, channelId: true, deletedAt: true } });
   if (!message || message.deletedAt || !(await canAccessChannel(message.channelId, req.user.id))) return res.status(404).json({ error: "Message not found" });
   await prisma.messageReaction.deleteMany({ where: { messageId: message.id, userId: req.user.id, emoji } });
-  const reactions = await prisma.messageReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, userId: true } });
+  const [userReactions, botReactions] = await Promise.all([
+    prisma.messageReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, userId: true } }),
+    prisma.botReaction.findMany({ where: { messageId: message.id }, select: { emoji: true, botId: true } })
+  ]);
+  const reactions = [...userReactions, ...botReactions];
   req.app.get("io").to(message.channelId).emit("message:reactions", { messageId: message.id, reactions });
   res.json({ success: true, reactions });
 }));
@@ -217,12 +225,19 @@ router.post("/:channelId/read", asyncHandler(async (req, res) => {
 
 router.get("/:channelId/read-states", asyncHandler(async (req, res) => {
   if (!(await canAccessChannel(req.params.channelId, req.user.id))) return res.status(403).json({ error: "Channel access denied" });
-  const states = await prisma.channelReadState.findMany({
-    where: { channelId: req.params.channelId },
-    include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
-    orderBy: { lastReadAt: "desc" }
-  });
-  res.json({ readStates: states.map(state => ({ user: state.user, lastReadAt: state.lastReadAt })) });
+  const [states, botStates] = await Promise.all([
+    prisma.channelReadState.findMany({
+      where: { channelId: req.params.channelId },
+      include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
+      orderBy: { lastReadAt: "desc" }
+    }),
+    prisma.botChannelReadState.findMany({
+      where: { channelId: req.params.channelId },
+      include: { bot: { select: { id: true, name: true, username: true, avatarUrl: true } } },
+      orderBy: { lastReadAt: "desc" }
+    })
+  ]);
+  res.json({ readStates: states.map(state => ({ type: "USER", user: state.user, lastReadAt: state.lastReadAt })).concat(botStates.map(state => ({ type: "BOT", bot: state.bot, lastReadAt: state.lastReadAt }))) });
 }));
 
 module.exports = router;
