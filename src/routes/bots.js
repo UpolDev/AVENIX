@@ -260,13 +260,12 @@ api.post("/servers/:serverId/channels/:channelId/messages/:messageId/reply", asy
 function validateAttachments(value) {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 10) return null;
-  const allowed = new Set(["image", "video", "audio", "file", "gif", "document"]);
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return null;
     if (typeof item.url !== "string" || !/^https:\/\//i.test(item.url) || item.url.length > 2048) return null;
     if (item.name !== undefined && String(item.name).length > 255) return null;
     if (item.mimeType !== undefined && String(item.mimeType).length > 150) return null;
-    if (item.type !== undefined && !allowed.has(String(item.type).toLowerCase())) return null;
+    if (item.type !== undefined && !/^[a-z0-9._+-]{1,40}$/i.test(String(item.type))) return null;
     if (item.sizeBytes !== undefined && (!Number.isSafeInteger(Number(item.sizeBytes)) || Number(item.sizeBytes) < 0)) return null;
   }
   return value.map(x => ({ url: x.url, name: x.name ? String(x.name) : null, mimeType: x.mimeType ? String(x.mimeType) : null, type: x.type ? String(x.type).toLowerCase() : "file", sizeBytes: x.sizeBytes == null ? null : Number(x.sizeBytes) }));
