@@ -34,6 +34,7 @@ Use the real AVENIX `serverId`, `channelId`, `messageId`, and target `userId` in
 | READ_MESSAGES | Read text history and receive message events |
 | SEND_MESSAGES | Send messages and replies |
 | REACT_MESSAGES | Add/remove bot reactions |
+| BUMP_MESSAGES | Bump a message once per bot |
 | MANAGE_MESSAGES | Delete messages |
 | MANAGE_CHANNELS | Create, edit, delete channels |
 | MODERATE_MEMBERS | Mute members |
@@ -43,7 +44,7 @@ Use the real AVENIX `serverId`, `channelId`, `messageId`, and target `userId` in
 | STREAM | Start/stop stream signaling |
 | CREATE_SERVER | Create a server owned by the bot owner |
 
-Grant only the permissions the bot actually needs. Server/member management is permission-gated; the server owner cannot be kicked.
+Grant only the permissions the bot actually needs. A bot can edit and unsend only its own messages with `SEND_MESSAGES`; deleting another author's message and pin/unpin require `MANAGE_MESSAGES`; bumping requires `BUMP_MESSAGES`. Server/member management is permission-gated; the server owner cannot be kicked.
 
 ## 4. Core REST examples
 
@@ -72,6 +73,44 @@ curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/mess
   -d '{"content":"This is a threaded reply"}'
 ```
 
+### Edit a bot message
+
+```bash
+curl -X PATCH "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/messages/MESSAGE_ID" \
+  -H "Authorization: Bot $BOT_TOKEN" -H "Content-Type: application/json" \
+  -d '{"content":"Updated by my bot"}'
+```
+
+### Unsend a bot message
+
+```bash
+curl -X DELETE "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/messages/MESSAGE_ID" \
+  -H "Authorization: Bot $BOT_TOKEN"
+```
+
+### Bump a message
+
+```bash
+curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/messages/MESSAGE_ID/bump" \
+  -H "Authorization: Bot $BOT_TOKEN"
+```
+
+### Pin or unpin a message
+
+```bash
+curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/messages/MESSAGE_ID/pin" \
+  -H "Authorization: Bot $BOT_TOKEN"
+curl -X DELETE "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/messages/MESSAGE_ID/pin" \
+  -H "Authorization: Bot $BOT_TOKEN"
+```
+
+### Mark a channel as read
+
+```bash
+curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/read" \
+  -H "Authorization: Bot $BOT_TOKEN"
+```
+
 ### React to a message
 
 ```bash
@@ -82,7 +121,7 @@ curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/mess
 
 ### Send attachments
 
-The bot API accepts up to 10 attachment references per message. Upload the actual file through the AVENIX media upload endpoint first, then send its HTTPS URL and metadata. The `type` label can be any short identifier (for example image, video, audio, gif, document, archive, or binary); the MIME type and file extension are retained as metadata, so custom formats are supported.
+The bot API accepts up to 10 attachment references per message. Message history includes edit timestamps, pin/bump state, and both user and bot reactions. Upload the actual file through the AVENIX media upload endpoint first, then send its HTTPS URL and metadata. The `type` label can be any short identifier (for example image, video, audio, gif, document, archive, or binary); the MIME type and file extension are retained as metadata, so custom formats are supported.
 
 ```bash
 curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/channels/$CHANNEL_ID/messages" \
@@ -132,7 +171,7 @@ socket.emit("bot:ping");
 socket.on("bot:pong", data => console.log(data));
 ```
 
-With READ_MESSAGES permission the bot receives server message events. Voice and stream event names:
+With READ_MESSAGES permission the bot receives server message events. Bots with SEND_MESSAGES may emit typing:start and typing:stop; bots with READ_MESSAGES receive user typing events and can store channel read receipts. Voice and stream event names:
 
 - `voice:join` with `{ serverId, channelId }`
 - `voice:signal` with `{ serverId, channelId, eventName, signal }`; `eventName` may be `voice:offer`, `voice:answer`, or `voice:ice-candidate`
