@@ -135,11 +135,11 @@ socket.on("bot:pong", data => console.log(data));
 With READ_MESSAGES permission the bot receives server message events. Voice and stream event names:
 
 - `voice:join` with `{ serverId, channelId }`
-- `voice:signal` with `{ serverId, channelId, targetSocketId, signal }`
+- `voice:signal` with `{ serverId, channelId, eventName, signal }`; `eventName` may be `voice:offer`, `voice:answer`, or `voice:ice-candidate`
 - `voice:leave` with `{ serverId, channelId }`
 - `stream:start`, `stream:signal`, and `stream:stop` with server/channel identifiers
 
-The current backend relays signaling events only. It does not itself capture, encode, or transport microphone/camera media. A real bot voice client needs WebRTC plus TURN; scalable live streaming needs an SFU/media server and client-side integration. This is not a finished audio/video streaming engine.
+After a bot joins a specific voice channel, the backend relays that channel’s user signaling to the bot and bot signaling back to AVENIX clients. Stream signaling is similarly scoped to the joined channel. The current backend relays signaling events only. It does not itself capture, encode, or transport microphone/camera media. A real bot voice client needs WebRTC plus TURN; scalable live streaming needs an SFU/media server and client-side integration. This is not a finished audio/video streaming engine.
 
 ## 6. Install UI contract
 
