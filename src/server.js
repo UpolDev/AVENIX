@@ -59,11 +59,11 @@ botIo.on("connection", socket => {
       if (!channel) return ack({ ok: false, error: "Text channel not found" });
       const content = typeof payload.content === "string" ? payload.content.trim() : "";
       const attachments = payload.attachments === undefined ? [] : payload.attachments;
-      if ((!content && !attachments.length) || content.length > 10000 || !Array.isArray(attachments) || attachments.length > 10) return ack({ ok: false, error: "Invalid message content or attachments" });
+      if (!Array.isArray(attachments) || attachments.length > 10 || (!content && attachments.length === 0) || content.length > 10000) return ack({ ok: false, error: "Invalid message content or attachments" });
       if (attachments.some(item => !item || typeof item.url !== "string" || !/^https:\/\//i.test(item.url) || item.url.length > 2048)) return ack({ ok: false, error: "Attachments must use valid HTTPS URLs" });
       const replyToId = typeof payload.replyToId === "string" ? payload.replyToId : null;
       if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return ack({ ok: false, error: "Reply target not found" });
-      const clientNonce = typeof payload.clientNonce === "string" && payload.clientNonce.length ? (socket.bot.id + ":" + payload.clientNonce).slice(0, 100) : null;
+      const clientNonce = typeof payload.clientNonce === "string" && payload.clientNonce.length ? (socket.bot.id + ":" + payload.clientNonce.slice(0, 80)).slice(0, 100) : null;
       if (clientNonce) {
         const previous = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: socket.bot.ownerId, botId: socket.bot.id, clientNonce } });
         if (previous) return ack({ ok: true, duplicate: true, message: previous });
