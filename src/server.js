@@ -51,13 +51,15 @@ botIo.on("connection", socket => {
       done({ ok: true, channelId: channel.id, signalingOnly: true });
     } catch { done({ ok: false, error: "Unable to join voice channel" }); }
   });
-  socket.on("voice:signal", payload => {
-    if (!payload || !getInstall(payload.serverId, "JOIN_VOICE") || typeof payload.channelId !== "string") return;
+  socket.on("voice:signal", async payload => {
+    if (!payload || !getInstall(payload.serverId, "JOIN_VOICE") || typeof payload.channelId !== "string" || !payload.signal || typeof payload.signal !== "object" || JSON.stringify(payload.signal).length > 20000) return;
+    const channel = await prisma.channel.findFirst({ where: { id: payload.channelId, serverId: payload.serverId, type: "VOICE" }, select: { id: true } }).catch(() => null);
+    if (!channel) return;
     const eventName = ["voice:offer", "voice:answer", "voice:ice-candidate"].includes(payload.eventName) ? payload.eventName : "voice:offer";
     io.to(payload.channelId).emit(eventName, { channelId: payload.channelId, fromBotId: socket.bot.id, signal: payload.signal });
   });
   socket.on("voice:leave", payload => {
-    if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string") return;
+    if (!payload || !getInstall(payload.serverId, "JOIN_VOICE") || typeof payload.channelId !== "string") return;
     const room = "bot-voice:" + payload.serverId + ":" + payload.channelId;
     socket.leave(room);
     io.to(payload.channelId).emit("voice:participant-left", { channelId: payload.channelId, botId: socket.bot.id, isBot: true });
@@ -65,18 +67,20 @@ botIo.on("connection", socket => {
   socket.on("stream:start", (payload, ack) => {
     const done = typeof ack === "function" ? ack : () => {};
     if (!payload || !getInstall(payload.serverId, "STREAM")) return done({ ok: false, error: "Missing STREAM permission" });
+    if (typeof payload.channelId !== "string") return done({ ok: false, error: "channelId is required" });
     const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
     socket.join(room);
     io.to(payload.channelId).emit("stream:started", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId, isBot: true });
     done({ ok: true, signalingOnly: true });
   });
   socket.on("stream:signal", async payload => {
-    if (!payload || !getInstall(payload.serverId, "STREAM") || typeof payload.channelId !== "string") return;
-    const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
+    if (!payload || !getInstall(payload.serverId, "STREAM") || typeof payload.channelId !== "string" || !payload.signal || typeof payload.signal !== "object" || JSON.stringify(payload.signal).length > 50000) return;
+    const channel = await prisma.channel.findFirst({ where: { id: payload.channelId, serverId: payload.serverId, type: "VOICE" }, select: { id: true } }).catch(() => null);
+    if (!channel) return;
     io.to(payload.channelId).emit("stream:signal", { botId: socket.bot.id, from: socket.id, channelId: payload.channelId, signal: payload.signal, isBot: true });
   });
   socket.on("stream:stop", payload => {
-    if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string") return;
+    if (!payload || !getInstall(payload.serverId, "STREAM") || typeof payload.channelId !== "string") return;
     const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
     socket.leave(room);
     io.to(payload.channelId).emit("stream:stopped", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId, isBot: true });
