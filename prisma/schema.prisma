@@ -141,6 +141,7 @@ model Message {
   replyTo   Message? @relation("Replies", fields: [replyToId], references: [id], onDelete: SetNull)
   replies   Message[] @relation("Replies")
   reactions MessageReaction[]
+  botReactions BotReaction[]
   bookmarks MessageBookmark[]
   pinnedAt  DateTime?
   bumpedAt  DateTime?
@@ -272,12 +273,22 @@ model MessageReaction {
   messageId String
   userId    String
   emoji     String   @db.VarChar(32)
-  botId     String?
   createdAt DateTime @default(now())
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  bot       Bot?     @relation(fields: [botId], references: [id], onDelete: SetNull)
   @@unique([messageId, userId, emoji])
+  @@index([messageId])
+}
+
+model BotReaction {
+  id        String   @id @default(cuid())
+  messageId String
+  botId     String
+  emoji     String   @db.VarChar(32)
+  createdAt DateTime @default(now())
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  @@unique([messageId, botId, emoji])
   @@index([messageId])
 }
 
@@ -429,7 +440,7 @@ model Bot {
   tokens      BotToken[]
   installs    BotInstall[]
   messages    Message[]
-  reactions   MessageReaction[]
+  reactions   BotReaction[]
   invites     BotInstallInvite[]
   @@unique([ownerId, name])
   @@index([ownerId, createdAt])
