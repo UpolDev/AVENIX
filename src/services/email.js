@@ -5,7 +5,7 @@
 const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 
 // Render Environment Variables or direct key
-const BREVO_API_KEY = process.env.BREVO_API_KEY || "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";
+const BREVO_API_KEY = process.env.BREVO_API_KEY || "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";
 
 // Brevo-te Verified Sender Email
 const BREVO_FROM_EMAIL = process.env.BREVO_FROM_EMAIL || "uzzal.saha1974@gmail.com";
