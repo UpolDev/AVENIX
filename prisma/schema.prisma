@@ -151,6 +151,7 @@ model Message {
   mediaType String?
   mediaDurationMs Int?
   bumps     MessageBump[]
+  botBumps  BotBump[]
   pinnedById String?
   pinnedBy  User? @relation("MessagePinner", fields: [pinnedById], references: [id], onDelete: SetNull)
   @@unique([channelId, authorId, clientNonce])
@@ -382,6 +383,17 @@ model MessageBump {
 }
 
 
+model BotBump {
+  id        String   @id @default(cuid())
+  messageId String
+  botId     String
+  createdAt DateTime @default(now())
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  @@unique([messageId, botId])
+  @@index([messageId, createdAt])
+}
+
 model MediaAsset {
   id          String   @id @default(cuid())
   ownerId     String
@@ -441,6 +453,7 @@ model Bot {
   installs    BotInstall[]
   messages    Message[]
   reactions   BotReaction[]
+  bumps       BotBump[]
   invites     BotInstallInvite[]
   @@unique([ownerId, name])
   @@index([ownerId, createdAt])
