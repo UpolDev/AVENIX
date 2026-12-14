@@ -212,8 +212,12 @@ api.patch("/servers/:serverId/channels/:channelId/messages/:messageId", asyncHan
   const content = req.body.content === undefined ? message.content : String(req.body.content || "").trim();
   const attachments = req.body.attachments === undefined ? message.attachments : validateAttachments(req.body.attachments);
   if (attachments === null) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });
-  if ((!content && (!Array.isArray(attachments) || !attachments.length)) || content.length > 10000) return res.status(400).json({ error: "Invalid message content" });
-  const updated = await prisma.message.update({ where: { id: message.id }, data: { content, attachments, editedAt: new Date() } });
+  const mediaUrl = req.body.mediaUrl === undefined ? message.mediaUrl : (req.body.mediaUrl == null ? null : String(req.body.mediaUrl));
+  if (mediaUrl && (!/^https:\/\//i.test(mediaUrl) || mediaUrl.length > 2048)) return res.status(400).json({ error: "mediaUrl must be a valid HTTPS URL" });
+  const mediaType = req.body.mediaType === undefined ? message.mediaType : (req.body.mediaType == null ? null : String(req.body.mediaType).slice(0, 40));
+  const mediaDurationMs = req.body.mediaDurationMs === undefined ? message.mediaDurationMs : (req.body.mediaDurationMs == null ? null : Number(req.body.mediaDurationMs));
+  if ((!content && !mediaUrl && (!Array.isArray(attachments) || !attachments.length)) || content.length > 10000) return res.status(400).json({ error: "Invalid message content" });
+  const updated = await prisma.message.update({ where: { id: message.id }, data: { content, attachments, mediaUrl, mediaType, mediaDurationMs: Number.isFinite(mediaDurationMs) ? mediaDurationMs : null, editedAt: new Date() } });
   const payload = { ...updated, bot: safeBot(req.bot) };
   req.app.get("io").to(message.channelId).emit("message:updated", payload);
   req.app.get("botIo").to("server:" + req.params.serverId).emit("message:updated", payload);
@@ -284,6 +288,11 @@ api.get("/servers/:serverId/channels/:channelId/bumped", asyncHandler(async (req
   if (!(await requireScope(req, res, req.params.serverId, "READ_MESSAGES"))) return;
   const messages = await prisma.message.findMany({ where: { channelId: req.params.channelId, channel: { serverId: req.params.serverId }, deletedAt: null, bumpedAt: { not: null } }, take: 50, orderBy: { bumpedAt: "desc" }, include: { _count: { select: { bumps: true, botBumps: true } } } });
   res.json({ messages: messages.map(m => ({ ...m, bumpCount: m._count.bumps + m._count.botBumps })) });
+}));
+api.get("/servers/:serverId/channels/:channelId/pinned", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "READ_MESSAGES"))) return;
+  const messages = await prisma.message.findMany({ where: { channelId: req.params.channelId, channel: { serverId: req.params.serverId }, pinnedAt: { not: null }, deletedAt: null }, orderBy: { pinnedAt: "desc" }, take: 100, include: { bot: { select: { id: true, name: true, username: true, avatarUrl: true } }, reactions: true, botReactions: true } });
+  res.json({ messages });
 }));
 api.post("/servers/:serverId/channels/:channelId/messages/:messageId/pin", asyncHandler(async (req, res) => {
   if (!(await requireScope(req, res, req.params.serverId, "MANAGE_MESSAGES"))) return;
