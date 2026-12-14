@@ -29,7 +29,10 @@ botIo.use(async (socket, next) => {
   } catch { next(new Error("Invalid bot token")); }
 });
 botIo.on("connection", socket => {
-  for (const install of socket.bot.installs) socket.join("server:" + install.serverId);
+  for (const install of socket.bot.installs) {
+    const scopes = Array.isArray(install.permissions) ? install.permissions : [];
+    if (scopes.includes("READ_MESSAGES")) socket.join("server:" + install.serverId);
+  }
   socket.emit("bot:ready", { botId: socket.bot.id, servers: socket.bot.installs.map(x => x.serverId) });
   socket.on("bot:ping", () => socket.emit("bot:pong", { at: Date.now() }));
 });
