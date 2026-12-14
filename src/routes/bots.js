@@ -1,0 +1,135 @@
+const router = require("express").Router();
+const crypto = require("crypto");
+const prisma = require("../config/prisma");
+const { auth } = require("../middleware/auth");
+const { botAuth } = require("../middleware/botAuth");
+const asyncHandler = require("../utils/asyncHandler");
+router.use(auth);
+const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS"]);
+
+function makeToken() {
+  const secret = crypto.randomBytes(36).toString("base64url");
+  const value = "avenix_bot-token--" + secret;
+  return { value, hash: crypto.createHash("sha256").update(value).digest("hex"), prefix: value.slice(0, 32) };
+}
+function safeBot(bot) {
+  return { id: bot.id, name: bot.name, username: bot.username, description: bot.description, avatarUrl: bot.avatarUrl, bannerUrl: bot.bannerUrl, isActive: bot.isActive, createdAt: bot.createdAt };
+}
+async function ownerBot(botId, ownerId) {
+  return prisma.bot.findFirst({ where: { id: botId, ownerId } });
+}
+
+router.post("/", asyncHandler(async (req, res) => {
+  const name = String(req.body.name || "").trim();
+  const username = String(req.body.username || "").trim().toLowerCase();
+  if (name.length < 2 || name.length > 80 || !/^[a-z0-9_]{3,32}$/.test(username)) return res.status(400).json({ error: "Provide a 2-80 character name and username (3-32 lowercase letters, numbers or underscores)" });
+  const bot = await prisma.bot.create({ data: { ownerId: req.user.id, name, username, description: req.body.description ? String(req.body.description).slice(0, 500) : null, avatarUrl: req.body.avatarUrl || null, bannerUrl: req.body.bannerUrl || null } });
+  const token = makeToken();
+  await prisma.botToken.create({ data: { botId: bot.id, tokenHash: token.hash, tokenPrefix: token.prefix } });
+  res.status(201).json({ bot: safeBot(bot), token: token.value, warning: "Copy this token now. It cannot be shown again." });
+}));
+router.get("/", asyncHandler(async (req, res) => {
+  const bots = await prisma.bot.findMany({ where: { ownerId: req.user.id }, include: { installs: { include: { server: { select: { id: true, name: true, ownerId: true } } } }, tokens: { where: { revokedAt: null }, select: { tokenPrefix: true, createdAt: true, lastUsedAt: true } } }, orderBy: { createdAt: "desc" } });
+  res.json({ bots: bots.map(bot => ({ ...safeBot(bot), installs: bot.installs, activeTokens: bot.tokens })) });
+}));
+router.patch("/:botId", asyncHandler(async (req, res) => {
+  if (!(await ownerBot(req.params.botId, req.user.id))) return res.status(404).json({ error: "Bot not found" });
+  const data = {};
+  for (const key of ["name", "description", "avatarUrl", "bannerUrl"]) if (req.body[key] !== undefined) data[key] = req.body[key] === null ? null : String(req.body[key]).trim();
+  if (data.name && (data.name.length < 2 || data.name.length > 80)) return res.status(400).json({ error: "Invalid bot name" });
+  for (const key of ["avatarUrl", "bannerUrl"]) if (data[key] && (!/^https:\/\//i.test(data[key]) || data[key].length > 2048)) return res.status(400).json({ error: key + " must be an HTTPS URL" });
+  const bot = await prisma.bot.update({ where: { id: req.params.botId }, data });
+  res.json({ bot: safeBot(bot) });
+}));
+router.post("/:botId/token/regenerate", asyncHandler(async (req, res) => {
+  if (!(await ownerBot(req.params.botId, req.user.id))) return res.status(404).json({ error: "Bot not found" });
+  const token = makeToken();
+  await prisma.$transaction([
+    prisma.botToken.updateMany({ where: { botId: req.params.botId, revokedAt: null }, data: { revokedAt: new Date() } }),
+    prisma.botToken.create({ data: { botId: req.params.botId, tokenHash: token.hash, tokenPrefix: token.prefix } })
+  ]);
+  res.json({ token: token.value, warning: "Previous bot tokens are now revoked. Copy this token; it cannot be shown again." });
+}));
+router.post("/:botId/install-link", asyncHandler(async (req, res) => {
+  if (!(await ownerBot(req.params.botId, req.user.id))) return res.status(404).json({ error: "Bot not found" });
+  const code = crypto.randomBytes(24).toString("base64url");
+  await prisma.botInstallInvite.create({ data: { code, botId: req.params.botId, ownerId: req.user.id, expiresAt: new Date(Date.now() + 10 * 60 * 1000) } });
+  const base = String(process.env.PUBLIC_BASE_URL || "").replace(/\/$/, "");
+  res.status(201).json({ code, installUrl: base + "/api/bots/install/" + code, deepLink: "avenix://bot-install?code=" + encodeURIComponent(code), expiresInSeconds: 600 });
+}));
+router.get("/install/:code/servers", asyncHandler(async (req, res) => {
+  const invite = await prisma.botInstallInvite.findUnique({ where: { code: req.params.code }, include: { bot: true } });
+  if (!invite || invite.ownerId !== req.user.id || invite.expiresAt <= new Date()) return res.status(404).json({ error: "Install link invalid or expired" });
+  const servers = await prisma.server.findMany({ where: { ownerId: req.user.id }, select: { id: true, name: true, iconUrl: true, _count: { select: { members: true } } }, orderBy: { createdAt: "desc" } });
+  res.json({ bot: safeBot(invite.bot), servers });
+}));
+router.post("/install/:code", asyncHandler(async (req, res) => {
+  const invite = await prisma.botInstallInvite.findUnique({ where: { code: req.params.code }, include: { bot: true } });
+  if (!invite || invite.ownerId !== req.user.id || invite.expiresAt <= new Date()) return res.status(404).json({ error: "Install link invalid or expired" });
+  const serverId = String(req.body.serverId || "");
+  const server = await prisma.server.findFirst({ where: { id: serverId, ownerId: req.user.id } });
+  if (!server) return res.status(403).json({ error: "Only your own servers can be selected" });
+  const requested = Array.isArray(req.body.permissions) ? req.body.permissions.map(String) : ["VIEW_SERVER", "VIEW_CHANNELS", "READ_MESSAGES"];
+  const permissions = [...new Set(requested)];
+  if (!permissions.length || permissions.some(p => !allowedPermissions.has(p))) return res.status(400).json({ error: "One or more permissions are invalid" });
+  const install = await prisma.botInstall.upsert({ where: { botId_serverId: { botId: invite.botId, serverId } }, create: { botId: invite.botId, serverId, permissions }, update: { permissions } });
+  await prisma.botInstallInvite.delete({ where: { id: invite.id } });
+  req.app.get("io").to("server:" + serverId).emit("bot:added", { bot: safeBot(invite.bot), serverId });
+  res.status(201).json({ success: true, install });
+}));
+router.delete("/:botId/servers/:serverId", asyncHandler(async (req, res) => {
+  if (!(await ownerBot(req.params.botId, req.user.id))) return res.status(404).json({ error: "Bot not found" });
+  await prisma.botInstall.deleteMany({ where: { botId: req.params.botId, serverId: req.params.serverId } });
+  req.app.get("io").to("server:" + req.params.serverId).emit("bot:removed", { botId: req.params.botId, serverId: req.params.serverId });
+  res.json({ success: true });
+}));
+
+// Bot-only REST API: bot identity comes from its token, never from a user-supplied UID.
+const api = require("express").Router();
+api.use(botAuth);
+async function requireScope(req, res, serverId, scope) {
+  const install = req.bot.installs.find(x => x.serverId === serverId);
+  if (!install) { res.status(403).json({ error: "Bot is not installed in this server" }); return null; }
+  const scopes = Array.isArray(install.permissions) ? install.permissions : [];
+  if (!scopes.includes(scope)) { res.status(403).json({ error: "Missing bot permission", required: scope }); return null; }
+  return install;
+}
+api.get("/me", (req, res) => res.json({ bot: safeBot(req.bot), botId: req.bot.id }));
+api.get("/servers", (req, res) => res.json({ servers: req.bot.installs.map(x => ({ id: x.serverId, permissions: x.permissions })) }));
+api.get("/servers/:serverId", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "VIEW_SERVER"))) return;
+  const server = await prisma.server.findUnique({ where: { id: req.params.serverId }, select: { id: true, name: true, description: true, iconUrl: true, bannerUrl: true, ownerId: true } });
+  if (!server) return res.status(404).json({ error: "Server not found" });
+  res.json({ server });
+}));
+api.get("/servers/:serverId/channels", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "VIEW_CHANNELS"))) return;
+  const channels = await prisma.channel.findMany({ where: { serverId: req.params.serverId }, select: { id: true, name: true, type: true, topic: true, position: true }, orderBy: { position: "asc" } });
+  res.json({ channels });
+}));
+api.get("/servers/:serverId/members", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "VIEW_MEMBERS"))) return;
+  const members = await prisma.serverMember.findMany({ where: { serverId: req.params.serverId }, take: 100, select: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true, status: true } } }, orderBy: { joinedAt: "asc" } });
+  res.json({ members: members.map(x => x.user) });
+}));
+api.get("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "READ_MESSAGES"))) return;
+  const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
+  if (!channel) return res.status(404).json({ error: "Text channel not found" });
+  const messages = await prisma.message.findMany({ where: { channelId: channel.id, deletedAt: null }, take: 50, orderBy: { createdAt: "desc" }, select: { id: true, content: true, authorId: true, createdAt: true, editedAt: true, mediaUrl: true } });
+  res.json({ messages: messages.reverse() });
+}));
+api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "SEND_MESSAGES"))) return;
+  const content = String(req.body.content || "").trim();
+  if (!content || content.length > 10000) return res.status(400).json({ error: "Message must be 1-10000 characters" });
+  const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
+  if (!channel) return res.status(404).json({ error: "Text channel not found" });
+  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, content: "[" + req.bot.name + "] " + content } });
+  const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
+  req.app.get("io").to(channel.id).emit("message:new", payload);
+  req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
+  res.status(201).json({ message: payload });
+}));
+router.use("/v1", api);
+module.exports = router;
