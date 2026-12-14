@@ -225,10 +225,10 @@ api.post("/servers/:serverId/channels/:channelId/messages/:messageId/reactions",
   if (!emoji || emoji.length > 32) return res.status(400).json({ error: "emoji must be 1-32 characters" });
   const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId }, deletedAt: null }, select: { id: true, channelId: true } });
   if (!message) return res.status(404).json({ error: "Message not found" });
-  const reaction = await prisma.messageReaction.upsert({
-    where: { messageId_userId_emoji: { messageId: message.id, userId: req.bot.ownerId, emoji } },
-    create: { messageId: message.id, userId: req.bot.ownerId, botId: req.bot.id, emoji },
-    update: { botId: req.bot.id }
+  const reaction = await prisma.botReaction.upsert({
+    where: { messageId_botId_emoji: { messageId: message.id, botId: req.bot.id, emoji } },
+    create: { messageId: message.id, botId: req.bot.id, emoji },
+    update: {}
   });
   req.app.get("io").to(message.channelId).emit("message:reaction", { messageId: message.id, emoji, botId: req.bot.id, action: "add" });
   res.status(201).json({ reaction });
@@ -238,7 +238,7 @@ api.delete("/servers/:serverId/channels/:channelId/messages/:messageId/reactions
   const emoji = decodeURIComponent(req.params.emoji);
   const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId } }, select: { id: true, channelId: true } });
   if (!message) return res.status(404).json({ error: "Message not found" });
-  await prisma.messageReaction.deleteMany({ where: { messageId: message.id, userId: req.bot.ownerId, emoji, botId: req.bot.id } });
+  await prisma.botReaction.deleteMany({ where: { messageId: message.id, botId: req.bot.id, emoji } });
   req.app.get("io").to(message.channelId).emit("message:reaction", { messageId: message.id, emoji, botId: req.bot.id, action: "remove" });
   res.json({ success: true });
 }));
