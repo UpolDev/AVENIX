@@ -22,6 +22,7 @@ botIo.use(async (socket, next) => {
     const token = await prisma.botToken.findUnique({ where: { tokenHash }, include: { bot: { include: { installs: true } } } });
     if (!token || token.revokedAt || !token.bot.isActive) return next(new Error("Invalid bot token"));
     socket.bot = token.bot;
+    socket.join("bot:" + token.bot.id);
     socket.botTokenId = token.id;
     await prisma.botToken.update({ where: { id: token.id }, data: { lastUsedAt: new Date() } });
     next();
