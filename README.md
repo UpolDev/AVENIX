@@ -1,8 +1,6 @@
 # AVENIX Backend
 
-Node.js and Express backend for the AVENIX community and messaging platform.
-
-See the project files and `env.json.example` for setup. Never commit `env.json` or real credentials.
+Node.js + Express + Socket.IO + Prisma + PostgreSQL backend.
 
 ## Setup
 
@@ -19,4 +17,56 @@ npm run dev
 API health: `/api/health`  
 API docs: `/api/docs`
 
-This is a backend foundation. WebRTC clients and TURN/SFU infrastructure are required for production voice/video calls. Configure private object storage and signed URLs for production media.
+## Database update
+
+After pulling this update, run `npm install`, `npm run db:generate`, and `npm run db:push` against the configured PostgreSQL database before starting the new code. Back up production data first. The Prisma schema adds notes, stories, bot accounts, bot tokens, installations, and message idempotency.
+
+## Real-time messaging
+
+Connect to the default Socket.IO endpoint with the user's JWT in `auth.token`. Join a channel using `channel:join`; listen for `message:new`, `message:updated`, `message:deleted`, and `message:reactions`. For reliable retries, send a unique `clientNonce` with each message POST. Reusing the same nonce in the same channel by the same author returns the original message instead of inserting a duplicate.
+
+## Notes and Stories
+
+- `GET /api/notes`, `PUT /api/notes/me`, `PATCH /api/notes/me`, `DELETE /api/notes/me`
+- `GET /api/stories`, `POST /api/stories`, `PATCH /api/stories/:id`, `DELETE /api/stories/:id`
+
+Both expire after 24 hours. A background cleanup removes expired rows; reads also filter expired records. Stories currently accept an HTTPS media URL; upload media first with the media endpoint.
+
+## Bot accounts
+
+Create a bot with `POST /api/bots` using a user JWT. The response includes a one-time token in this format: `avenix_bot-token--...`. Store it securely. Regenerate it with `POST /api/bots/:botId/token/regenerate`; all earlier active tokens are revoked.
+
+Create an install link with `POST /api/bots/:botId/install-link`. The signed-in bot owner can fetch their own server list from `GET /api/bots/install/:code/servers` and select a server using `POST /api/bots/install/:code` with `serverId` and a list of permissions. Only servers owned by the signed-in user are eligible.
+
+Bot API base: `/api/bots/v1`. Authenticate with `Authorization: Bot avenix_bot-token--YOUR_TOKEN`. Available scopes include `VIEW_SERVER`, `VIEW_CHANNELS`, `VIEW_MEMBERS`, `READ_MESSAGES`, and `SEND_MESSAGES`.
+
+### cURL example
+
+```bash
+curl https://YOUR-AVENIX-HOST/api/bots/v1/servers \
+  -H "Authorization: Bot avenix_bot-token--YOUR_TOKEN"
+
+curl https://YOUR-AVENIX-HOST/api/bots/v1/servers/SERVER_ID/channels/CHANNEL_ID/messages \
+  -H "Authorization: Bot avenix_bot-token--YOUR_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"Hello from my AVENIX bot!"}'
+```
+
+### Node.js Socket.IO bot client
+
+```js
+const { io } = require("socket.io-client");
+const bot = io("https://YOUR-AVENIX-HOST/bot", {
+  auth: { token: process.env.AVENIX_BOT_TOKEN },
+  transports: ["websocket", "polling"]
+});
+bot.on("connect", () => console.log("Bot connected", bot.id));
+bot.on("bot:ready", data => console.log("Installed servers:", data.servers));
+bot.on("message:new", message => console.log("New message:", message.content));
+```
+
+## Voice and live stream
+
+The Socket.IO server relays voice and stream signaling events. It does not carry production audio/video media itself. A client must implement WebRTC and production deployment requires TURN and typically an SFU (for example, mediasoup/LiveKit/Janus) for scalable multi-viewer streaming. Current stream events: `stream:start`, `stream:signal`, `stream:stop`; received events: `stream:started`, `stream:signal`, `stream:stopped`.
+
+Never commit `env.json` or real credentials.
