@@ -129,6 +129,7 @@ model Message {
   content   String   @db.Text
   channelId String
   authorId  String
+  botId     String?
   replyToId String?
   createdAt DateTime @default(now())
   editedAt  DateTime?
@@ -136,6 +137,7 @@ model Message {
   deletedAt DateTime?
   channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
   author    User @relation(fields: [authorId], references: [id])
+  bot       Bot? @relation(fields: [botId], references: [id], onDelete: SetNull)
   replyTo   Message? @relation("Replies", fields: [replyToId], references: [id], onDelete: SetNull)
   replies   Message[] @relation("Replies")
   reactions MessageReaction[]
@@ -423,6 +425,7 @@ model Bot {
   owner       User     @relation("BotOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   tokens      BotToken[]
   installs    BotInstall[]
+  messages    Message[]
   invites     BotInstallInvite[]
   @@unique([ownerId, name])
   @@index([ownerId, createdAt])
