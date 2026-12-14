@@ -145,8 +145,17 @@ api.get("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (r
   if (!(await requireScope(req, res, req.params.serverId, "READ_MESSAGES"))) return;
   const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
   if (!channel) return res.status(404).json({ error: "Text channel not found" });
-  const messages = await prisma.message.findMany({ where: { channelId: channel.id, deletedAt: null }, take: 50, orderBy: { createdAt: "desc" }, select: { id: true, content: true, authorId: true, botId: true, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyToId: true, attachments: true, mediaUrl: true, mediaType: true, mediaDurationMs: true, createdAt: true, editedAt: true, pinnedAt: true, bumpedAt: true, bumpCount: true, reactions: { select: { emoji: true, userId: true } }, botReactions: { select: { emoji: true, botId: true } } } });
-  res.json({ messages: messages.reverse() });
+  const take = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  const before = typeof req.query.before === "string" ? req.query.before : null;
+  const messages = await prisma.message.findMany({
+    where: { channelId: channel.id, deletedAt: null },
+    take,
+    ...(before ? { cursor: { id: before }, skip: 1 } : {}),
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { id: true, content: true, authorId: true, botId: true, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyToId: true, attachments: true, mediaUrl: true, mediaType: true, mediaDurationMs: true, createdAt: true, editedAt: true, pinnedAt: true, bumpedAt: true, bumpCount: true, reactions: { select: { emoji: true, userId: true } }, botReactions: { select: { emoji: true, botId: true } } }
+  });
+  const ordered = messages.reverse();
+  res.json({ messages: ordered, nextCursor: ordered.length ? ordered[0].id : null });
 }));
 api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (req, res) => {
   if (!(await requireScope(req, res, req.params.serverId, "SEND_MESSAGES"))) return;
