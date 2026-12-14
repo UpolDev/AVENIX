@@ -4,7 +4,7 @@ const prisma = require("../config/prisma");
 const { auth } = require("../middleware/auth");
 const { botAuth } = require("../middleware/botAuth");
 const asyncHandler = require("../utils/asyncHandler");
-router.use(auth);
+router.use((req, res, next) => req.path.startsWith("/v1") ? next() : auth(req, res, next));
 const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS"]);
 
 function makeToken() {
@@ -48,6 +48,7 @@ router.post("/:botId/token/regenerate", asyncHandler(async (req, res) => {
     prisma.botToken.updateMany({ where: { botId: req.params.botId, revokedAt: null }, data: { revokedAt: new Date() } }),
     prisma.botToken.create({ data: { botId: req.params.botId, tokenHash: token.hash, tokenPrefix: token.prefix } })
   ]);
+  req.app.get("botIo").in("bot:" + req.params.botId).disconnectSockets(true);
   res.json({ token: token.value, warning: "Previous bot tokens are now revoked. Copy this token; it cannot be shown again." });
 }));
 router.post("/:botId/install-link", asyncHandler(async (req, res) => {
@@ -125,7 +126,7 @@ api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (
   if (!content || content.length > 10000) return res.status(400).json({ error: "Message must be 1-10000 characters" });
   const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "TEXT" }, select: { id: true } });
   if (!channel) return res.status(404).json({ error: "Text channel not found" });
-  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, content: "[" + req.bot.name + "] " + content } });
+  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, content: "[" + req.bot.name + "] " + content } });
   const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
   req.app.get("io").to(channel.id).emit("message:new", payload);
   req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
