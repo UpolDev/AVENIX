@@ -13,6 +13,9 @@ const reportRoutes = require("./routes/reports");
 const dmRoutes = require("./routes/dm");
 const privacyRoutes = require("./routes/privacy");
 const mediaRoutes = require("./routes/media");
+const noteRoutes = require("./routes/notes");
+const storyRoutes = require("./routes/stories");
+const botRoutes = require("./routes/bots");
 const path = require("path");
 const app = express();
 app.disable("x-powered-by");
@@ -59,23 +62,29 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/dm", dmRoutes);
 app.use("/api/privacy", privacyRoutes);
 app.use("/api/media", mediaRoutes);
+app.use("/api/notes", noteRoutes);
+app.use("/api/stories", storyRoutes);
+app.use("/api/bots", botRoutes);
 app.get("/api", (_req, res) => res.json({ name: process.env.APP_NAME || "AVENIX", version: require("../package.json").version, docs: "/api/docs", health: "/api/health" }));
 app.get("/api/docs", (_req, res) => res.json({
   name: process.env.APP_NAME || "AVENIX",
   version: require("../package.json").version,
   authentication: "Bearer JWT required except registration, OTP verification, login, resend and health endpoints.",
-  voice: "VOICE channels use Socket.IO for WebRTC signaling only. Configure WebRTC in the client and STUN/TURN infrastructure for real audio/video media.",
+  voice: "VOICE channels use Socket.IO for WebRTC signaling only. Configure WebRTC in the client and STUN/TURN infrastructure for real audio/video media. Live stream signaling events: stream:start, stream:signal, stream:stop; production streaming requires an SFU/media server.",
   endpoints: {
     auth: ["POST /api/auth/register", "POST /api/auth/verify-email", "POST /api/auth/resend-otp", "POST /api/auth/login", "POST /api/auth/verify-login-otp", "POST /api/auth/resend-login-otp", "POST /api/auth/forgot-password", "POST /api/auth/resend-forgot-password-otp", "POST /api/auth/reset-password", "POST /api/auth/request-account-deletion (Bearer)", "POST /api/auth/resend-account-deletion-otp (Bearer)", "POST /api/auth/confirm-account-deletion (Bearer)", "GET /api/auth/me", "POST /api/auth/logout"],
     users: ["GET /api/users/search?q=...", "PATCH /api/users/me", "GET /api/users/:id/cosmetics"],
     privacy: ["GET /api/privacy/blocks", "POST /api/privacy/blocks/:userId", "DELETE /api/privacy/blocks/:userId", "GET /api/privacy/bookmarks", "POST /api/privacy/bookmarks/:messageId", "DELETE /api/privacy/bookmarks/:messageId"],
-    messaging: ["GET /api/channels/:channelId", "POST /api/channels/:channelId (supports replyToId)", "PATCH /api/channels/:messageId (edit)", "DELETE /api/channels/:messageId (unsend)", "POST /api/channels/:messageId/reactions", "DELETE /api/channels/:messageId/reactions/:emoji", "POST /api/channels/:messageId/bump", "GET /api/channels/:channelId/bumped", "GET /api/channels/:channelId/pinned", "POST /api/channels/:messageId/pin", "DELETE /api/channels/:messageId/pin", "POST /api/channels/:channelId/read", "GET /api/channels/:channelId/read-states"],
+    messaging: ["Socket.IO message:send with acknowledgement (channelId, content, clientNonce, optional replyToId)", "GET /api/channels/:channelId", "POST /api/channels/:channelId (supports replyToId)", "PATCH /api/channels/:messageId (edit)", "DELETE /api/channels/:messageId (unsend)", "POST /api/channels/:messageId/reactions", "DELETE /api/channels/:messageId/reactions/:emoji", "POST /api/channels/:messageId/bump", "GET /api/channels/:channelId/bumped", "GET /api/channels/:channelId/pinned", "POST /api/channels/:messageId/pin", "DELETE /api/channels/:messageId/pin", "POST /api/channels/:channelId/read", "GET /api/channels/:channelId/read-states"],
     directMessages: ["GET /api/dm", "POST /api/dm", "GET /api/dm/:channelId"],
     servers: ["POST /api/servers", "GET /api/servers", "GET /api/servers/:id", "PATCH /api/servers/:id", "DELETE /api/servers/:id", "POST /api/servers/:id/join", "POST /api/servers/:id/leave", "POST /api/servers/:id/invites", "POST /api/servers/invite/:code/join", "GET /api/servers/:id/members", "POST /api/servers/:id/channels (TEXT or VOICE)", "PATCH /api/servers/:id/channels/:channelId", "DELETE /api/servers/:id/channels/:channelId", "POST /api/servers/:id/members/:userId/mute", "DELETE /api/servers/:id/members/:userId/mute"],
     friends: ["POST /api/friends/request/:userId", "GET /api/friends/requests", "POST /api/friends/accept/:requestId", "POST /api/friends/reject/:requestId", "GET /api/friends", "DELETE /api/friends/:userId"],
     notifications: ["GET /api/notifications", "PATCH /api/notifications/:id/read", "POST /api/notifications/read-all", "DELETE /api/notifications/:id"],
     reports: ["POST /api/reports"],
     media: ["POST /api/media/upload (multipart: file, purpose, optional channelId/serverId/expiresInSeconds)", "DELETE /api/media/:id"],
+    notes: ["GET /api/notes", "PUT /api/notes/me", "PATCH /api/notes/me", "DELETE /api/notes/me (24-hour expiry)"],
+    stories: ["GET /api/stories", "POST /api/stories", "PATCH /api/stories/:id", "DELETE /api/stories/:id (24-hour expiry)"],
+    bots: ["GET /api/bots/developer-docs", "POST /api/bots", "GET /api/bots", "PATCH /api/bots/:botId", "POST /api/bots/:botId/token/regenerate", "POST /api/bots/:botId/install-link", "GET /api/bots/install/:code/servers", "POST /api/bots/install/:code", "DELETE /api/bots/:botId/servers/:serverId", "Bot API: /api/bots/v1/* (Authorization: Bot avenix_bot-token--...)", "Bot API: GET /api/bots/v1/servers/:serverId/channels", "Bot API: GET /api/bots/v1/servers/:serverId/channels/:channelId/messages", "Bot API: POST /api/bots/v1/servers/:serverId/channels/:channelId/messages", "Bot API: POST /api/bots/v1/servers/:serverId/channels/:channelId/messages/:messageId/reply", "Bot API: POST/DELETE /api/bots/v1/servers/:serverId/channels/:channelId/messages/:messageId/reactions", "Bot API: POST /api/bots/v1/servers/:serverId/channels", "Bot API: POST /api/bots/v1/servers/:serverId/members/:userId", "Bot API: DELETE /api/bots/v1/servers/:serverId/members/:userId", "Bot API: POST /api/bots/v1/servers"],
   }
 }));
 app.use(/^\/api\//, (_req, res) => res.status(404).json({ error: "API route not found" }));
