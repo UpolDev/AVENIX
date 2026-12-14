@@ -167,11 +167,14 @@ const socket = io("https://YOUR-AVENIX-HOST/bot", {
   transports: ["websocket", "polling"]
 });
 socket.on("bot:ready", data => console.log("Connected:", data));
+socket.on("message:new", message => console.log("New message:", message));
+socket.on("typing:start", data => console.log("Typing:", data));
+socket.emit("message:send", { serverId: "SERVER_ID", channelId: "CHANNEL_ID", content: "Sent over the bot socket", clientNonce: "unique-request-id" }, ack => console.log("Ack:", ack));
 socket.emit("bot:ping");
 socket.on("bot:pong", data => console.log(data));
 ```
 
-With READ_MESSAGES permission the bot receives server message events. Bots with SEND_MESSAGES may emit typing:start and typing:stop; bots with READ_MESSAGES receive user typing events and can store channel read receipts. Voice and stream event names:
+With READ_MESSAGES permission the bot receives server message events and can use paginated history (`?limit=50&before=MESSAGE_ID`). The dedicated `/bot` Socket.IO namespace also supports acknowledged `message:send` with `serverId`, `channelId`, `content`, optional `attachments`, `replyToId`, and `clientNonce`; reusing a `clientNonce` safely returns the original message. Bots with SEND_MESSAGES may emit typing:start and typing:stop; bots with READ_MESSAGES receive user typing events and can store channel read receipts. Bots with SEND_MESSAGES may emit typing:start and typing:stop; bots with READ_MESSAGES receive user typing events and can store channel read receipts. Voice and stream event names:
 
 - `voice:join` with `{ serverId, channelId }`
 - `voice:signal` with `{ serverId, channelId, eventName, signal }`; `eventName` may be `voice:offer`, `voice:answer`, or `voice:ice-candidate`
