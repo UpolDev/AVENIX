@@ -34,7 +34,7 @@ router.get("/:channelId", asyncHandler(async (req, res) => {
     take,
     ...(cursor ? { cursor: { id: String(cursor) }, skip: 1 } : {}),
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, replyTo: { select: { id: true, content: true, authorId: true, createdAt: true, deletedAt: true } }, reactions: { select: { emoji: true, userId: true } } }
+    include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyTo: { select: { id: true, content: true, authorId: true, createdAt: true, deletedAt: true } }, reactions: { select: { emoji: true, userId: true } } }
   });
   res.json({ messages: messages.reverse(), nextCursor: messages.length ? messages[0].id : null });
 }));
@@ -67,14 +67,14 @@ router.post("/:channelId", asyncHandler(async (req, res) => {
   }
   const clientNonce = req.body.clientNonce == null ? null : String(req.body.clientNonce).slice(0, 100);
   if (clientNonce) {
-    const previous = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: req.user.id, clientNonce }, include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, replyTo: true, reactions: true } });
+    const previous = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: req.user.id, clientNonce }, include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyTo: true, reactions: true } });
     if (previous) return res.json({ message: previous, duplicate: true });
   }
   let message;
   try {
     message = await prisma.message.create({
     data: { content: content || (mediaType === "AUDIO" ? "Voice message" : "Attachment"), mediaUrl, mediaType, mediaDurationMs: Number.isFinite(mediaDurationMs) ? mediaDurationMs : null, channelId: req.params.channelId, authorId: req.user.id, replyToId, clientNonce },
-    include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, replyTo: { select: { id: true, content: true, authorId: true, createdAt: true } }, reactions: true }
+    include: { author: { select: { id: true, username: true, displayName: true, avatarUrl: true } }, bot: { select: { id: true, name: true, username: true, avatarUrl: true, bannerUrl: true } }, replyTo: { select: { id: true, content: true, authorId: true, createdAt: true } }, reactions: true }
     });
   } catch (error) {
     if (error.code !== "P2002" || !clientNonce) throw error;
