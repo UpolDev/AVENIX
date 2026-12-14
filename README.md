@@ -72,3 +72,8 @@ bot.on("message:new", message => console.log("New message:", message.content));
 The Socket.IO server relays voice and stream signaling events. It does not carry production audio/video media itself. A client must implement WebRTC and production deployment requires TURN and typically an SFU (for example, mediasoup/LiveKit/Janus) for scalable multi-viewer streaming. Current stream events: `stream:start`, `stream:signal`, `stream:stop`; received events: `stream:started`, `stream:signal`, `stream:stopped`.
 
 Never commit `env.json` or real credentials.
+
+
+## Bot Developer Platform
+
+See [Bot Developer Guide](docs/BOT_DEVELOPER_GUIDE.md) for the bot lifecycle, install flow, permission scopes, REST API, cURL examples, attachment metadata, and Socket.IO voice/stream signaling. The same authenticated guide is also available as JSON at `/api/bots/developer-docs`.
