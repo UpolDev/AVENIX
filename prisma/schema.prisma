@@ -146,6 +146,7 @@ model Message {
   bumpedAt  DateTime?
   bumpCount Int      @default(0)
   mediaUrl  String?
+  attachments Json?
   mediaType String?
   mediaDurationMs Int?
   bumps     MessageBump[]
@@ -274,6 +275,7 @@ model MessageReaction {
   createdAt DateTime @default(now())
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bot       Bot?     @relation(fields: [botId], references: [id], onDelete: SetNull)
   @@unique([messageId, userId, emoji])
   @@index([messageId])
 }
@@ -426,6 +428,7 @@ model Bot {
   tokens      BotToken[]
   installs    BotInstall[]
   messages    Message[]
+  reactions   MessageReaction[]
   invites     BotInstallInvite[]
   @@unique([ownerId, name])
   @@index([ownerId, createdAt])
