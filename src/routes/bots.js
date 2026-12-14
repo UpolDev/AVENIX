@@ -19,7 +19,33 @@ async function ownerBot(botId, ownerId) {
   return prisma.bot.findFirst({ where: { id: botId, ownerId } });
 }
 
-router.post("/", asyncHandler(async (req, res) => {
+
+// Authenticated owner-facing bot developer guide.
+router.get("/developer-docs", (_req, res) => res.json({
+  title: "AVENIX Bot API",
+  version: "1.0",
+  baseUrl: "/api/bots/v1",
+  authentication: "Authorization: Bot avenix_bot-token--YOUR_TOKEN",
+  identity: "Bot identity is derived from the token. Use serverId, channelId and target userId as resource identifiers; never submit a user UID as bot identity.",
+  permissions: [...allowedPermissions],
+  lifecycle: ["Create bot with POST /api/bots", "Copy the one-time token", "Create install link with POST /api/bots/:botId/install-link", "Open the deepLink in the AVENIX app and choose one of your owned servers", "Connect Socket.IO namespace /bot using auth.token", "Use REST endpoints under /api/bots/v1"],
+  endpoints: {
+    identity: ["GET /me", "GET /servers", "GET /servers/:serverId", "GET /servers/:serverId/channels", "GET /servers/:serverId/members"],
+    messaging: ["GET /servers/:serverId/channels/:channelId/messages", "POST /servers/:serverId/channels/:channelId/messages", "POST /servers/:serverId/channels/:channelId/messages/:messageId/reply"],
+    reactions: ["POST /servers/:serverId/channels/:channelId/messages/:messageId/reactions {emoji}", "DELETE /servers/:serverId/channels/:channelId/messages/:messageId/reactions/:emoji"],
+    attachments: "Send up to 10 HTTPS attachment metadata objects with url, name, mimeType, type and sizeBytes. Upload binary files through the authenticated media upload flow first; arbitrary file extensions are supported by stored MIME metadata, subject to server upload limits.",
+    channels: ["POST /servers/:serverId/channels", "PATCH /servers/:serverId/channels/:channelId", "DELETE /servers/:serverId/channels/:channelId"],
+    moderation: ["POST /servers/:serverId/members/:userId/mute", "POST /servers/:serverId/members/:userId", "DELETE /servers/:serverId/members/:userId", "DELETE /servers/:serverId/channels/:channelId/messages/:messageId"],
+    serverManagement: ["POST /servers (requires CREATE_SERVER; creates server for bot owner)", "POST /servers/:serverId/members/:userId (requires ADD_MEMBERS)", "DELETE /servers/:serverId/members/:userId (requires KICK_MEMBERS)"],
+    socket: "Connect to Socket.IO namespace /bot with auth.token. Listen for bot:ready and bot:ping/bot:pong. For voice signaling, emit voice:join {serverId,channelId}, voice:signal {serverId,channelId,targetSocketId,signal}, voice:leave {serverId,channelId}. For stream signaling emit stream:start {serverId,channelId}, stream:signal {serverId,channelId,targetSocketId,signal}, stream:stop {serverId,channelId}. These are signaling events only; actual audio/video needs a WebRTC client and TURN/SFU media infrastructure."
+  },
+  examples: {
+    sendMessage: "curl -X POST BASE_URL/servers/SERVER_ID/channels/CHANNEL_ID/messages -H 'Authorization: Bot avenix_bot-token--TOKEN' -H 'Content-Type: application/json' -d '{\"content\":\"Hello from AVENIX bot\",\"attachments\":[{\"url\":\"https://cdn.example.com/file.webp\",\"name\":\"file.webp\",\"mimeType\":\"image/webp\",\"type\":\"image\"}]}'",
+    reply: "curl -X POST BASE_URL/servers/SERVER_ID/channels/CHANNEL_ID/messages/MESSAGE_ID/reply -H 'Authorization: Bot avenix_bot-token--TOKEN' -H 'Content-Type: application/json' -d '{\"content\":\"This is a reply\"}'",
+    react: "curl -X POST BASE_URL/servers/SERVER_ID/channels/CHANNEL_ID/messages/MESSAGE_ID/reactions -H 'Authorization: Bot avenix_bot-token--TOKEN' -H 'Content-Type: application/json' -d '{\"emoji\":\"🔥\"}'"
+  }
+}));
+\nrouter.post("/", asyncHandler(async (req, res) => {
   const name = String(req.body.name || "").trim();
   const username = String(req.body.username || "").trim().toLowerCase();
   if (name.length < 2 || name.length > 80 || !/^[a-z0-9_]{3,32}$/.test(username)) return res.status(400).json({ error: "Provide a 2-80 character name and username (3-32 lowercase letters, numbers or underscores)" });
