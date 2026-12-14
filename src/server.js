@@ -47,39 +47,39 @@ botIo.on("connection", socket => {
       if (!channel) return done({ ok: false, error: "Voice channel not found" });
       const room = "bot-voice:" + payload.serverId + ":" + payload.channelId;
       await socket.join(room);
-      socket.to(room).emit("voice:bot-joined", { botId: socket.bot.id, socketId: socket.id });
+      io.to(channel.id).emit("voice:participant-joined", { channelId: channel.id, botId: socket.bot.id, isBot: true });
       done({ ok: true, channelId: channel.id, signalingOnly: true });
     } catch { done({ ok: false, error: "Unable to join voice channel" }); }
   });
   socket.on("voice:signal", payload => {
     if (!payload || !getInstall(payload.serverId, "JOIN_VOICE") || typeof payload.channelId !== "string") return;
-    const room = "bot-voice:" + payload.serverId + ":" + payload.channelId;
-    socket.to(room).emit("voice:signal", { botId: socket.bot.id, from: socket.id, signal: payload.signal });
+    const eventName = ["voice:offer", "voice:answer", "voice:ice-candidate"].includes(payload.eventName) ? payload.eventName : "voice:offer";
+    io.to(payload.channelId).emit(eventName, { channelId: payload.channelId, fromBotId: socket.bot.id, signal: payload.signal });
   });
   socket.on("voice:leave", payload => {
     if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string") return;
     const room = "bot-voice:" + payload.serverId + ":" + payload.channelId;
     socket.leave(room);
-    socket.to(room).emit("voice:bot-left", { botId: socket.bot.id, socketId: socket.id });
+    io.to(payload.channelId).emit("voice:participant-left", { channelId: payload.channelId, botId: socket.bot.id, isBot: true });
   });
   socket.on("stream:start", (payload, ack) => {
     const done = typeof ack === "function" ? ack : () => {};
     if (!payload || !getInstall(payload.serverId, "STREAM")) return done({ ok: false, error: "Missing STREAM permission" });
     const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
     socket.join(room);
-    socket.to(room).emit("stream:started", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId });
+    io.to(payload.channelId).emit("stream:started", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId, isBot: true });
     done({ ok: true, signalingOnly: true });
   });
   socket.on("stream:signal", payload => {
     if (!payload || !getInstall(payload.serverId, "STREAM") || typeof payload.channelId !== "string") return;
     const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
-    socket.to(room).emit("stream:signal", { botId: socket.bot.id, from: socket.id, signal: payload.signal });
+    io.to(payload.channelId).emit("stream:signal", { botId: socket.bot.id, from: socket.id, channelId: payload.channelId, signal: payload.signal, isBot: true });
   });
   socket.on("stream:stop", payload => {
     if (!payload || typeof payload.serverId !== "string" || typeof payload.channelId !== "string") return;
     const room = "bot-stream:" + payload.serverId + ":" + payload.channelId;
     socket.leave(room);
-    socket.to(room).emit("stream:stopped", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId });
+    io.to(payload.channelId).emit("stream:stopped", { botId: socket.bot.id, socketId: socket.id, channelId: payload.channelId, isBot: true });
   });
 });
 
@@ -236,6 +236,13 @@ io.on("connection", socket => {
       const signal = payload.signal;
       if (!signal || typeof signal !== "object" || JSON.stringify(signal).length > 20000) return;
       socket.to(payload.channelId).emit(eventName, { channelId: payload.channelId, fromUserId: socket.userId, signal });
+      const channel = await prisma.channel.findUnique({ where: { id: payload.channelId }, select: { serverId: true } });
+      if (channel?.serverId) {
+        const installs = await prisma.botInstall.findMany({ where: { serverId: channel.serverId }, select: { botId: true, permissions: true } });
+        for (const install of installs) if (Array.isArray(install.permissions) && install.permissions.includes("JOIN_VOICE")) {
+          botIo.to("bot:" + install.botId).emit(eventName, { channelId: payload.channelId, fromUserId: socket.userId, signal });
+        }
+      }
     });
   }
 
@@ -248,6 +255,13 @@ io.on("connection", socket => {
   socket.on("stream:signal", payload => {
     if (!payload || typeof payload.channelId !== "string" || !joinedVoiceChannels.has(payload.channelId) || !payload.signal || JSON.stringify(payload.signal).length > 50000) return;
     socket.to(payload.channelId).emit("stream:signal", { channelId: payload.channelId, fromUserId: socket.userId, signal: payload.signal });
+    const channel = await prisma.channel.findUnique({ where: { id: payload.channelId }, select: { serverId: true } });
+    if (channel?.serverId) {
+      const installs = await prisma.botInstall.findMany({ where: { serverId: channel.serverId }, select: { botId: true, permissions: true } });
+      for (const install of installs) if (Array.isArray(install.permissions) && install.permissions.includes("STREAM")) {
+        botIo.to("bot:" + install.botId).emit("stream:signal", { channelId: payload.channelId, fromUserId: socket.userId, signal: payload.signal });
+      }
+    }
   });
   socket.on("stream:stop", payload => {
     if (!payload || typeof payload.channelId !== "string" || !joinedVoiceChannels.has(payload.channelId)) return;
