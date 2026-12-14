@@ -167,7 +167,14 @@ api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (
   if (attachments === null || (!content && attachments.length === 0)) return res.status(400).json({ error: "attachments must contain up to 10 valid HTTPS attachment objects" });
   const replyToId = req.body.replyToId ? String(req.body.replyToId) : null;
   if (replyToId && !(await prisma.message.findFirst({ where: { id: replyToId, channelId: channel.id, deletedAt: null }, select: { id: true } }))) return res.status(404).json({ error: "Reply target not found" });
-  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "", mediaUrl: req.body.mediaUrl && /^https:\/\//i.test(String(req.body.mediaUrl)) ? String(req.body.mediaUrl) : null, mediaType: req.body.mediaType ? String(req.body.mediaType).slice(0, 40) : null, mediaDurationMs: Number.isFinite(Number(req.body.mediaDurationMs)) ? Number(req.body.mediaDurationMs) : null } });
+  const clientNonce = typeof req.body.clientNonce === "string" && req.body.clientNonce.length ? (req.bot.id + ":" + req.body.clientNonce.slice(0, 80)).slice(0, 100) : null;
+  if (clientNonce) {
+    const previous = await prisma.message.findFirst({ where: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, clientNonce } });
+    if (previous) return res.json({ message: previous, duplicate: true });
+  }
+  const mediaUrl = req.body.mediaUrl == null ? null : String(req.body.mediaUrl);
+  if (mediaUrl && (!/^https:\/\//i.test(mediaUrl) || mediaUrl.length > 2048)) return res.status(400).json({ error: "mediaUrl must be a valid HTTPS URL" });
+  const message = await prisma.message.create({ data: { channelId: channel.id, authorId: req.bot.ownerId, botId: req.bot.id, replyToId, attachments, content: content || "", clientNonce, mediaUrl, mediaType: req.body.mediaType ? String(req.body.mediaType).slice(0, 40) : null, mediaDurationMs: Number.isFinite(Number(req.body.mediaDurationMs)) ? Number(req.body.mediaDurationMs) : null } });
   const payload = { ...message, bot: safeBot(req.bot), authorId: req.bot.ownerId, botId: req.bot.id };
   req.app.get("io").to(channel.id).emit("message:new", payload);
   req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
