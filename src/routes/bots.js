@@ -8,7 +8,7 @@ router.use((req, res, next) => req.path.startsWith("/v1") ? next() : auth(req, r
 const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS"]);
 
 function makeToken() {
-  const secret = crypto.randomBytes(36).toString("base64url");
+  const secret = crypto.randomBytes(36).toString("hex");
   const value = "avenix_bot-token--" + secret;
   return { value, hash: crypto.createHash("sha256").update(value).digest("hex"), prefix: value.slice(0, 32) };
 }
@@ -23,6 +23,7 @@ router.post("/", asyncHandler(async (req, res) => {
   const name = String(req.body.name || "").trim();
   const username = String(req.body.username || "").trim().toLowerCase();
   if (name.length < 2 || name.length > 80 || !/^[a-z0-9_]{3,32}$/.test(username)) return res.status(400).json({ error: "Provide a 2-80 character name and username (3-32 lowercase letters, numbers or underscores)" });
+  for (const key of ["avatarUrl", "bannerUrl"]) if (req.body[key] && (!/^https:\/\//i.test(String(req.body[key])) || String(req.body[key]).length > 2048)) return res.status(400).json({ error: key + " must be an HTTPS URL" });
   const bot = await prisma.bot.create({ data: { ownerId: req.user.id, name, username, description: req.body.description ? String(req.body.description).slice(0, 500) : null, avatarUrl: req.body.avatarUrl || null, bannerUrl: req.body.bannerUrl || null } });
   const token = makeToken();
   await prisma.botToken.create({ data: { botId: bot.id, tokenHash: token.hash, tokenPrefix: token.prefix } });
@@ -132,5 +133,57 @@ api.post("/servers/:serverId/channels/:channelId/messages", asyncHandler(async (
   req.app.get("io").to("server:" + req.params.serverId).emit("bot:message:new", payload);
   res.status(201).json({ message: payload });
 }));
+
+api.post("/servers/:serverId/channels", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "MANAGE_CHANNELS"))) return;
+  const name = String(req.body.name || "").trim();
+  const type = String(req.body.type || "TEXT").toUpperCase();
+  if (!name || name.length > 80 || !["TEXT", "VOICE"].includes(type)) return res.status(400).json({ error: "Invalid channel name or type" });
+  const channel = await prisma.channel.create({ data: { serverId: req.params.serverId, name, type, topic: req.body.topic ? String(req.body.topic).slice(0, 240) : null } });
+  req.app.get("io").to("server:" + req.params.serverId).emit("channel:created", { channel });
+  res.status(201).json({ channel });
+}));
+api.patch("/servers/:serverId/channels/:channelId", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "MANAGE_CHANNELS"))) return;
+  const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId } });
+  if (!channel) return res.status(404).json({ error: "Channel not found" });
+  const data = {};
+  if (req.body.name !== undefined) data.name = String(req.body.name).trim();
+  if (req.body.topic !== undefined) data.topic = req.body.topic == null ? null : String(req.body.topic).slice(0, 240);
+  if (req.body.position !== undefined && Number.isInteger(Number(req.body.position))) data.position = Number(req.body.position);
+  if (data.name !== undefined && (!data.name || data.name.length > 80)) return res.status(400).json({ error: "Invalid channel name" });
+  const updated = await prisma.channel.update({ where: { id: channel.id }, data });
+  req.app.get("io").to("server:" + req.params.serverId).emit("channel:updated", { channel: updated });
+  res.json({ channel: updated });
+}));
+api.delete("/servers/:serverId/channels/:channelId", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "MANAGE_CHANNELS"))) return;
+  const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId } });
+  if (!channel) return res.status(404).json({ error: "Channel not found" });
+  await prisma.channel.delete({ where: { id: channel.id } });
+  req.app.get("io").to("server:" + req.params.serverId).emit("channel:deleted", { channelId: channel.id, serverId: req.params.serverId });
+  res.json({ success: true });
+}));
+api.delete("/servers/:serverId/channels/:channelId/messages/:messageId", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "MANAGE_MESSAGES"))) return;
+  const message = await prisma.message.findFirst({ where: { id: req.params.messageId, channelId: req.params.channelId, channel: { serverId: req.params.serverId } } });
+  if (!message || message.deletedAt) return res.status(404).json({ error: "Message not found" });
+  const updated = await prisma.message.update({ where: { id: message.id }, data: { deletedAt: new Date(), content: "[deleted]" } });
+  req.app.get("io").to(message.channelId).emit("message:deleted", { id: updated.id, channelId: updated.channelId });
+  res.json({ success: true });
+}));
+api.post("/servers/:serverId/members/:userId/mute", asyncHandler(async (req, res) => {
+  if (!(await requireScope(req, res, req.params.serverId, "MODERATE_MEMBERS"))) return;
+  const member = await prisma.serverMember.findUnique({ where: { serverId_userId: { serverId: req.params.serverId, userId: req.params.userId } } });
+  if (!member) return res.status(404).json({ error: "Server member not found" });
+  const duration = req.body.durationMinutes == null ? null : Number(req.body.durationMinutes);
+  if (duration !== null && (!Number.isInteger(duration) || duration < 1 || duration > 43200)) return res.status(400).json({ error: "durationMinutes must be 1-43200 or omitted for indefinite mute" });
+  const now = new Date();
+  const updated = await prisma.serverMember.update({ where: { id: member.id }, data: { mutedAt: now, mutedUntil: duration ? new Date(now.getTime() + duration * 60000) : null, muteReason: req.body.reason ? String(req.body.reason).slice(0, 240) : null } });
+  const payload = { serverId: req.params.serverId, userId: req.params.userId, mutedAt: updated.mutedAt, mutedUntil: updated.mutedUntil };
+  req.app.get("io").to("server:" + req.params.serverId).emit("server:member-muted", payload);
+  res.json({ success: true, ...payload });
+}));
+
 router.use("/v1", api);
 module.exports = router;
