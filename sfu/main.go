@@ -128,7 +128,7 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
   existing:=append([]*PublishedTrack(nil),room.tracks...)
   room.mu.Unlock()
   go writeLoop(peer)
-  for _,track:=range existing { if track.sourceID!=peer.id { attachTrack(peer,track) } }
+  initialOffer := true
   pc.OnICECandidate(func(c *webrtc.ICECandidate) { if c!=nil { candidate:=c.ToJSON(); send(peer,Signal{Type:"ice",Candidate:&candidate}) } })
   pc.OnTrack(func(track *webrtc.TrackRemote,_ *webrtc.RTPReceiver) {
     if !claims.CanPublish { send(peer,Signal{Type:"error",Error:"publishing is not allowed for this token"}); _=pc.Close(); return }
@@ -147,6 +147,14 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
     case "offer":
       if msg.SDP=="" { send(peer,Signal{Type:"error",Error:"SDP offer is required"}); continue }
       if err:=pc.SetRemoteDescription(webrtc.SessionDescription{Type:webrtc.SDPTypeOffer,SDP:msg.SDP}); err!=nil { send(peer,Signal{Type:"error",Error:err.Error()}); continue }
+      if initialOffer {
+        for _,track:=range existing {
+          if track.sourceID!=peer.id {
+            if _,addErr:=pc.AddTrack(track.local); addErr!=nil { log.Printf("attach existing RTP track: %v",addErr) }
+          }
+        }
+        initialOffer=false
+      }
       answer,err:=pc.CreateAnswer(nil)
       if err==nil { err=pc.SetLocalDescription(answer) }
       if err!=nil { send(peer,Signal{Type:"error",Error:err.Error()}); continue }
