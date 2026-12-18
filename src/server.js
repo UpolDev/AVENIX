@@ -166,7 +166,7 @@ io.on("connection", socket => {
     if (!user) return;
     const status = user.status === "OFFLINE" ? "ONLINE" : user.status;
     if (status !== user.status) await prisma.user.update({ where: { id: socket.userId }, data: { status } });
-    io.to("presence:" + socket.userId).emit("presence:update", { userId: socket.userId, status, lastSeenAt: user.lastSeenAt });
+    io.to("presence:" + socket.userId).emit("presence:update", { userId: socket.userId, status: status === "INVISIBLE" ? "OFFLINE" : status, lastSeenAt: user.lastSeenAt });
   }).catch(() => {});
 
   socket.on("presence:watch", async (requestedIds, acknowledge) => {
