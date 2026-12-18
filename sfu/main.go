@@ -262,11 +262,13 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
   if r.Method!=http.MethodGet { http.Error(w,"method not allowed",405); return }
   raw:=strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer "))
   claims,err:=verifyToken(raw,roomID); if err!=nil { http.Error(w,"unauthorized",401); return }
-  conn,err:=upgrader.Upgrade(w,r,nil); if err!=nil { return }
+  pc,err:=newPeerConnection()
+  if err!=nil { http.Error(w,"media transport unavailable",503); return }
+  conn,err:=upgrader.Upgrade(w,r,nil)
+  if err!=nil { _=pc.Close(); return }
   conn.SetReadLimit(1<<20); _=conn.SetReadDeadline(time.Now().Add(60*time.Second))
   conn.SetPongHandler(func(string)error{return conn.SetReadDeadline(time.Now().Add(60*time.Second))})
-  room:=roomFor(roomID); pc,err:=newPeerConnection()
-  if err!=nil { _=conn.Close(); http.Error(w,"media transport unavailable",503); return }
+  room:=roomFor(roomID)
   p:=&Peer{id:claims.Subject,conn:conn,pc:pc,room:room,canPublish:claims.CanPublish,send:make(chan Signal,128),done:make(chan struct{}),senders:map[string]*webrtc.RTPSender{},pending:map[string]*PublishedTrack{}}
   room.mu.Lock()
   if len(room.peers)>=maxPeers() { room.mu.Unlock(); _=pc.Close(); _=conn.WriteControl(websocket.CloseMessage,websocket.FormatCloseMessage(websocket.CloseTryAgainLater,"room full"),time.Now().Add(5*time.Second)); _=conn.Close(); return }
