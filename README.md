@@ -19,7 +19,7 @@ API docs: `/api/docs`
 
 ## Database update
 
-After pulling this update, run `npm install`, `npm run db:generate`, and `npm run db:push` against the configured PostgreSQL database before starting the new code. Back up production data first. The Prisma schema adds notes, stories, bot accounts, bot tokens, installations, and message idempotency.
+After pulling this update, run `npm install`, `npm run db:generate`, and `npm run db:push` against the configured PostgreSQL database before starting the new code. Back up production data first. The Prisma schema adds the shared DM theme record. This update is additive; use `npm run db:generate` and `npm run db:push` after reviewing the schema. Back up production data before applying schema changes.
 
 ## Real-time messaging
 
@@ -67,9 +67,32 @@ bot.on("bot:ready", data => console.log("Installed servers:", data.servers));
 bot.on("message:new", message => console.log("New message:", message.content));
 ```
 
-## Voice and live stream
+## Voice and video calls (LiveKit)
 
-The Socket.IO server relays voice and stream signaling events. It does not carry production audio/video media itself. A client must implement WebRTC and production deployment requires TURN and typically an SFU (for example, mediasoup/LiveKit/Janus) for scalable multi-viewer streaming. Current stream events: `stream:start`, `stream:signal`, `stream:stop`; received events: `stream:started`, `stream:signal`, `stream:stopped`.
+This branch adds authenticated LiveKit access-token endpoints. Configure these Render environment variables (or local `env.json`): `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and optionally `LIVEKIT_TOKEN_TTL_SECONDS` (default 3600).
+
+- DM/group DM: `POST /api/calls/dm/:channelId/token`
+- Server voice channel: `POST /api/calls/server/:channelId/token`
+- Bot voice participant: `POST /api/bots/v1/servers/:serverId/voice/:channelId/token` with `Authorization: Bot ...`; requires `JOIN_VOICE`, and `STREAM` enables bot publishing.
+
+Each endpoint verifies membership before issuing a short-lived room-scoped token. DM rooms and server voice rooms use separate namespaces. The Android client must connect to LiveKit using the returned `url` and `token`, and use the LiveKit Android SDK for actual audio/video. The server does not proxy media packets. Configure LiveKit/TURN networking and room policies for production. Existing Socket.IO `voice:*` and `stream:*` events remain for backwards compatibility and are signaling-only.
+
+## Shared DM themes
+
+- `GET /api/dm/:channelId/theme`
+- `PUT /api/dm/:channelId/theme` with `{ "theme": { "mode": "dark", "accent": "violet" }, "backgroundUrl": "https://..." }`
+
+Only conversation participants can read or change the shared theme. Changes broadcast as `dm:theme:updated` to connected participants. Upload a background with the media endpoint first and pass its HTTPS URL.
+
+## Presence and read receipts
+
+Use Socket.IO `presence:watch` with an array of user IDs (maximum 100); only friends or users sharing a server are authorized. The acknowledgement includes current presence, and updates arrive as `presence:update`. Presence transitions to `OFFLINE` with `lastSeenAt` after the user's last socket disconnects. This in-memory connection count is suitable for a single backend instance; multi-instance deployments should add a shared Socket.IO adapter/presence store (for example Redis).
+
+Read receipts use the existing `POST /api/channels/:channelId/read` and `GET /api/channels/:channelId/read-states` endpoints with `channel:read` socket broadcasts. These are last-read cursors (seen-through timestamp), not per-message delivered receipts.
+
+## Profile media storage note
+
+The existing media upload endpoint accepts image/GIF/video profile media. It currently writes to the backend filesystem (`MEDIA_DIR`). Render's local filesystem is ephemeral, so use durable object storage/CDN for production profile videos, GIFs, and backgrounds; this branch does not claim local files are permanent.
 
 Never commit `env.json` or real credentials.
 
