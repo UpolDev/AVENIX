@@ -152,6 +152,7 @@ io.use(async (socket, next) => {
 });
 
 const activeUserSockets = new Map();
+const activeCallInvites = new Map();
 
 function getInstallForTyping(installs, serverId, scope) {
   const install = installs.find(x => x.serverId === serverId);
@@ -186,6 +187,66 @@ io.on("connection", socket => {
     ack({ ok: true, presence: states.map(item => ({ userId: item.id, status: item.status, lastSeenAt: item.lastSeenAt, customStatus: item.customStatus })) });
   });
 
+
+  socket.on("call:invite", async (payload, acknowledge) => {
+    const ack = typeof acknowledge === "function" ? acknowledge : () => {};
+    try {
+      if (!payload || typeof payload.channelId !== "string") return ack({ ok: false, error: "channelId is required" });
+      const callType = payload.callType === "SERVER" ? "SERVER" : "DM";
+      const mediaType = payload.mediaType === "VIDEO" ? "VIDEO" : "AUDIO";
+      let targets = [];
+      let serverId = null;
+      if (callType === "DM") {
+        const channel = await prisma.channel.findFirst({
+          where: { id: payload.channelId, type: { in: ["DM", "GROUP_DM"] }, participants: { some: { userId: socket.userId } } },
+          include: { participants: { select: { userId: true } } }
+        });
+        if (!channel) return ack({ ok: false, error: "DM conversation not found" });
+        targets = channel.participants.map(p => p.userId).filter(id => id !== socket.userId);
+        const blocked = targets.length ? await prisma.userBlock.findFirst({ where: { OR: targets.flatMap(userId => [
+          { blockerId: socket.userId, blockedId: userId }, { blockerId: userId, blockedId: socket.userId }
+        ]) }, select: { id: true } }) : null;
+        if (blocked) return ack({ ok: false, error: "Conversation unavailable" });
+      } else {
+        const channel = await prisma.channel.findFirst({
+          where: { id: payload.channelId, type: "VOICE", server: { is: { members: { some: { userId: socket.userId } } } } },
+          select: { id: true, serverId: true }
+        });
+        if (!channel) return ack({ ok: false, error: "Voice channel access denied" });
+        serverId = channel.serverId;
+        const members = await prisma.serverMember.findMany({ where: { serverId, userId: { not: socket.userId } }, select: { userId: true } });
+        targets = members.map(member => member.userId);
+      }
+      const caller = await prisma.user.findUnique({ where: { id: socket.userId }, select: { id: true, username: true, displayName: true, avatarUrl: true } });
+      const callId = crypto.randomUUID();
+      const invite = { callId, callType, mediaType, channelId: payload.channelId, serverId, caller, createdAt: new Date().toISOString() };
+      activeCallInvites.set(callId, { ...invite, callerId: socket.userId, targets, expiresAt: Date.now() + 45000 });
+      for (const targetId of targets) io.to("user:" + targetId).emit("call:incoming", invite);
+      ack({ ok: true, invite });
+    } catch (error) {
+      console.error("call:invite error", error);
+      ack({ ok: false, error: "Unable to start call invitation" });
+    }
+  });
+
+  socket.on("call:respond", async (payload, acknowledge) => {
+    const ack = typeof acknowledge === "function" ? acknowledge : () => {};
+    const invite = payload && typeof payload.callId === "string" ? activeCallInvites.get(payload.callId) : null;
+    if (!invite || invite.expiresAt < Date.now() || !invite.targets.includes(socket.userId)) return ack({ ok: false, error: "Call invitation expired or unavailable" });
+    const accepted = payload.accepted === true;
+    io.to("user:" + invite.callerId).emit("call:response", { callId: invite.callId, channelId: invite.channelId, userId: socket.userId, accepted });
+    if (accepted) activeCallInvites.delete(invite.callId);
+    ack({ ok: true, accepted });
+  });
+
+  socket.on("call:end", payload => {
+    const invite = payload && typeof payload.callId === "string" ? activeCallInvites.get(payload.callId) : null;
+    if (!invite || (invite.callerId !== socket.userId && !invite.targets.includes(socket.userId))) return;
+    activeCallInvites.delete(invite.callId);
+    const ended = { callId: invite.callId, channelId: invite.channelId, endedBy: socket.userId };
+    io.to("user:" + invite.callerId).emit("call:ended", ended);
+    for (const targetId of invite.targets) io.to("user:" + targetId).emit("call:ended", ended);
+  });
 
   socket.on("server:join", async serverId => {
     if (typeof serverId !== "string") return;
