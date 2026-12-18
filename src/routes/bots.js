@@ -4,6 +4,7 @@ const prisma = require("../config/prisma");
 const { auth } = require("../middleware/auth");
 const { botAuth } = require("../middleware/botAuth");
 const asyncHandler = require("../utils/asyncHandler");
+const { createLiveKitToken } = require("../services/livekit");
 router.use((req, res, next) => req.path.startsWith("/v1") ? next() : auth(req, res, next));
 const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS", "REACT_MESSAGES", "JOIN_VOICE", "STREAM", "CREATE_SERVER", "ADD_MEMBERS", "KICK_MEMBERS", "BUMP_MESSAGES"]);
 
@@ -123,6 +124,22 @@ async function requireScope(req, res, serverId, scope) {
   if (!scopes.includes(scope)) { res.status(403).json({ error: "Missing bot permission", required: scope }); return null; }
   return install;
 }
+api.post("/servers/:serverId/voice/:channelId/token", asyncHandler(async (req, res) => {
+  const install = await requireScope(req, res, req.params.serverId, "JOIN_VOICE");
+  if (!install) return;
+  const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "VOICE" }, select: { id: true } });
+  if (!channel) return res.status(404).json({ error: "Voice channel not found" });
+  const permissions = Array.isArray(install.permissions) ? install.permissions : [];
+  const room = "avenix-server-" + channel.id;
+  const result = createLiveKitToken({
+    identity: "bot:" + req.bot.id,
+    name: req.bot.name,
+    room,
+    canPublish: permissions.includes("STREAM"),
+    metadata: { type: "BOT", botId: req.bot.id, serverId: req.params.serverId, channelId: channel.id }
+  });
+  res.json({ callType: "SERVER_BOT", canPublish: permissions.includes("STREAM"), ...result });
+}));
 api.get("/me", (req, res) => res.json({ bot: safeBot(req.bot), botId: req.bot.id, docsUrl: "/api/bots/developer-docs" }));
 api.get("/servers", (req, res) => res.json({ servers: req.bot.installs.map(x => ({ id: x.serverId, permissions: x.permissions })) }));
 api.get("/servers/:serverId", asyncHandler(async (req, res) => {
