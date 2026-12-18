@@ -10,7 +10,7 @@ go mod tidy
 go run .
 ```
 
-Deploy separately from Express. API env: matching `AVENIX_SFU_JWT_SECRET` and `AVENIX_SFU_URL=https://your-sfu-host`. Client connects to the returned `signalingUrl` with `Authorization: Bearer <token>` in the WebSocket handshake.
+Deploy separately from Express. API env: matching `AVENIX_SFU_JWT_SECRET` and `AVENIX_SFU_URL=https://your-sfu-host`. Client connects to the returned `signalingUrl` with `Authorization: Bearer <token>` in the WebSocket handshake. Optional SFU ICE env: `SFU_STUN_URLS` (comma-separated STUN URLs), `SFU_TURN_URLS` (comma-separated TURN URLs), `SFU_TURN_USERNAME`, and `SFU_TURN_CREDENTIAL`. Keep TURN credentials server-side and use short-lived credentials for public deployments.
 
 ## Signaling
 Client -> SFU: `{"type":"offer","sdp":"..."}`, `{"type":"answer","sdp":"..."}`, `{"type":"ice","candidate":{"candidate":"...","sdpMid":"0","sdpMLineIndex":0}}`.
