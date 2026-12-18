@@ -2,6 +2,7 @@ package main
 
 import (
   "errors"
+  "io"
   "log"
   "net/http"
   "os"
@@ -95,8 +96,18 @@ func publishTrack(source *Peer, remote *webrtc.TrackRemote) {
   for {
     packet,_,readErr:=remote.ReadRTP()
     if readErr!=nil { return }
-    if writeErr:=local.WriteRTP(packet); writeErr!=nil && !errors.Is(writeErr,webrtc.ErrClosedPipe) { log.Printf("RTP forward: %v",writeErr); return }
+    if writeErr:=local.WriteRTP(packet); writeErr!=nil && !errors.Is(writeErr,io.ErrClosedPipe) { log.Printf("RTP forward: %v",writeErr); return }
   }
+}
+func configuredICEServers() []webrtc.ICEServer {
+  servers := []webrtc.ICEServer{}
+  if raw := strings.TrimSpace(os.Getenv("SFU_STUN_URLS")); raw != "" {
+    servers = append(servers, webrtc.ICEServer{URLs: strings.Split(raw, ",")})
+  }
+  if raw := strings.TrimSpace(os.Getenv("SFU_TURN_URLS")); raw != "" {
+    servers = append(servers, webrtc.ICEServer{URLs: strings.Split(raw, ","), Username: os.Getenv("SFU_TURN_USERNAME"), Credential: os.Getenv("SFU_TURN_CREDENTIAL")})
+  }
+  return servers
 }
 func handlePeer(w http.ResponseWriter,r *http.Request) {
   roomID:=strings.TrimPrefix(r.URL.Path,"/v1/rooms/")
@@ -108,7 +119,7 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
   conn,err:=upgrader.Upgrade(w,r,nil)
   if err!=nil { return }
   room:=roomFor(roomID)
-  pc,err:=webrtc.NewPeerConnection(webrtc.Configuration{})
+  pc,err:=webrtc.NewPeerConnection(webrtc.Configuration{ICEServers: configuredICEServers()})
   if err!=nil { _=conn.Close(); return }
   peer:=&Peer{id:claims.Subject,conn:conn,pc:pc,room:room,send:make(chan Signal,64)}
   room.mu.Lock()
