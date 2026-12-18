@@ -92,6 +92,7 @@ app.get("/api/docs", (_req, res) => res.json({
 }));
 app.use(/^\/api\//, (_req, res) => res.status(404).json({ error: "API route not found" }));
 app.use((err, _req, res, _next) => {
+  if (err.status && err.status >= 400 && err.status < 600) return res.status(err.status).json({ error: err.message || "Request failed" });
   if (err.name === "ZodError") return res.status(400).json({ error: "Invalid request data", details: err.issues });
   if (err.message === "Origin not allowed by CORS") return res.status(403).json({ error: "Origin not allowed" });
   if (err.code === "P2025") return res.status(404).json({ error: "Requested record not found" });
