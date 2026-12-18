@@ -67,15 +67,20 @@ bot.on("bot:ready", data => console.log("Installed servers:", data.servers));
 bot.on("message:new", message => console.log("New message:", message.content));
 ```
 
-## Voice and video calls (LiveKit)
+## AVENIX Call Engine (own signaling + own SFU + WebRTC)
 
-This branch adds authenticated LiveKit access-token endpoints. Configure these Render environment variables (or local `env.json`): `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and optionally `LIVEKIT_TOKEN_TTL_SECONDS` (default 3600).
+AVENIX does not use LiveKit. DM/group DM calls and server voice channels share the AVENIX call engine. Socket.IO on the existing API handles authenticated call invitations, accept/reject/end events and room control. A separate Go/Pion SFU service in `sfu/` terminates WebRTC peer connections and forwards RTP media between room participants. The Android app must use the native WebRTC SDK and connect to the returned `signalingUrl`, exchanging SDP offers/answers and ICE candidates with the SFU.
 
+Token endpoints:
 - DM/group DM: `POST /api/calls/dm/:channelId/token`
-- Server voice channel: `POST /api/calls/server/:channelId/token`
-- Bot voice participant: `POST /api/bots/v1/servers/:serverId/voice/:channelId/token` with `Authorization: Bot ...`; requires `JOIN_VOICE`, and `STREAM` enables bot publishing.
+- Server voice: `POST /api/calls/server/:channelId/token`
+- Bot voice participant: `POST /api/bots/v1/servers/:serverId/voice/:channelId/token` with `Authorization: Bot ...`; requires `JOIN_VOICE`, and `STREAM` permits publishing.
 
-Each endpoint verifies membership before issuing a short-lived room-scoped token. DM rooms and server voice rooms use separate namespaces. The Android client must connect to LiveKit using the returned `url` and `token`, and use the LiveKit Android SDK for actual audio/video. The server does not proxy media packets. Configure LiveKit/TURN networking and room policies for production. Existing Socket.IO `voice:*` and `stream:*` events remain for backwards compatibility and are signaling-only.
+The API returns a short-lived, room-scoped `token`, `signalingUrl`, `room`, `identity`, and `expiresInSeconds`. The API and SFU must share the same random `AVENIX_SFU_JWT_SECRET` (32+ characters). Server-muted users receive subscribe-only permission.
+
+Deploy `sfu/` as a separate long-running service with UDP media networking. A TURN server (for example coturn) is recommended for restrictive NAT/firewalls; configure ICE servers in Android. A normal Render web service is not a suitable default for a production UDP media plane—use a VPS or platform with persistent UDP ingress and predictable network performance.
+
+This is an initial single-node SFU foundation, not a globally distributed or autoscaling media cluster. Multi-node room placement, quotas, metrics, robust track lifecycle cleanup, recording, and production load testing remain future work. Android WebRTC integration is required before calls can carry media in the app.
 
 ## Shared DM themes
 
