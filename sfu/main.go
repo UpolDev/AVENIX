@@ -34,6 +34,7 @@ type Peer struct {
   pc *webrtc.PeerConnection
   room *Room
   send chan Signal
+  done chan struct{}
   writeMu sync.Mutex
   negotiateMu sync.Mutex
 }
@@ -62,9 +63,11 @@ func verifyToken(raw, room string) (*Claims, error) {
   if claims.TokenType != "media" || claims.Room != room || claims.Subject == "" { return nil, errors.New("token does not grant access to this room") }
   return claims,nil
 }
-func send(p *Peer, msg Signal) { select { case p.send <- msg: default: log.Printf("signaling queue full for %s",p.id) } }
+func send(p *Peer, msg Signal) { select { case <-p.done: return; case p.send <- msg: default: log.Printf("signaling queue full for %s",p.id) } }
 func writeLoop(p *Peer) {
-  for msg := range p.send {
+  for {
+    var msg Signal
+    select { case <-p.done: return; case msg = <-p.send: }
     p.writeMu.Lock()
     _ = p.conn.SetWriteDeadline(time.Now().Add(10*time.Second))
     err := p.conn.WriteJSON(msg)
@@ -121,7 +124,7 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
   room:=roomFor(roomID)
   pc,err:=webrtc.NewPeerConnection(webrtc.Configuration{ICEServers: configuredICEServers()})
   if err!=nil { _=conn.Close(); return }
-  peer:=&Peer{id:claims.Subject,conn:conn,pc:pc,room:room,send:make(chan Signal,64)}
+  peer:=&Peer{id:claims.Subject,conn:conn,pc:pc,room:room,send:make(chan Signal,64),done:make(chan struct{})}
   room.mu.Lock()
   if _,exists:=room.peers[peer.id]; exists { room.mu.Unlock(); _=pc.Close(); _=conn.Close(); return }
   room.peers[peer.id]=peer
@@ -168,7 +171,7 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
     }
   }
   room.mu.Lock(); delete(room.peers,peer.id); room.mu.Unlock()
-  _=pc.Close(); _=conn.Close(); close(peer.send)
+  _=pc.Close(); _=conn.Close(); close(peer.done)
 }
 func main() {
   addr:=os.Getenv("SFU_LISTEN_ADDR")
