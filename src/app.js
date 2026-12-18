@@ -16,6 +16,7 @@ const mediaRoutes = require("./routes/media");
 const noteRoutes = require("./routes/notes");
 const storyRoutes = require("./routes/stories");
 const botRoutes = require("./routes/bots");
+const callRoutes = require("./routes/calls");
 const path = require("path");
 const app = express();
 app.disable("x-powered-by");
@@ -65,6 +66,7 @@ app.use("/api/media", mediaRoutes);
 app.use("/api/notes", noteRoutes);
 app.use("/api/stories", storyRoutes);
 app.use("/api/bots", botRoutes);
+app.use("/api/calls", callRoutes);
 app.get("/api", (_req, res) => res.json({ name: process.env.APP_NAME || "AVENIX", version: require("../package.json").version, docs: "/api/docs", health: "/api/health" }));
 app.get("/api/docs", (_req, res) => res.json({
   name: process.env.APP_NAME || "AVENIX",
@@ -76,7 +78,8 @@ app.get("/api/docs", (_req, res) => res.json({
     users: ["GET /api/users/search?q=...", "PATCH /api/users/me", "GET /api/users/:id/cosmetics"],
     privacy: ["GET /api/privacy/blocks", "POST /api/privacy/blocks/:userId", "DELETE /api/privacy/blocks/:userId", "GET /api/privacy/bookmarks", "POST /api/privacy/bookmarks/:messageId", "DELETE /api/privacy/bookmarks/:messageId"],
     messaging: ["Socket.IO message:send with acknowledgement (channelId, content, clientNonce, optional replyToId)", "GET /api/channels/:channelId", "POST /api/channels/:channelId (supports replyToId)", "PATCH /api/channels/:messageId (edit)", "DELETE /api/channels/:messageId (unsend)", "POST /api/channels/:messageId/reactions", "DELETE /api/channels/:messageId/reactions/:emoji", "POST /api/channels/:messageId/bump", "GET /api/channels/:channelId/bumped", "GET /api/channels/:channelId/pinned", "POST /api/channels/:messageId/pin", "DELETE /api/channels/:messageId/pin", "POST /api/channels/:channelId/read", "GET /api/channels/:channelId/read-states"],
-    directMessages: ["GET /api/dm", "POST /api/dm", "GET /api/dm/:channelId"],
+    directMessages: ["GET /api/dm", "POST /api/dm", "GET /api/dm/:channelId", "GET /api/dm/:channelId/theme", "PUT /api/dm/:channelId/theme"],
+    calls: ["POST /api/calls/dm/:channelId/token (LiveKit DM voice/video)", "POST /api/calls/server/:channelId/token (LiveKit server voice/video)"],
     servers: ["POST /api/servers", "GET /api/servers", "GET /api/servers/:id", "PATCH /api/servers/:id", "DELETE /api/servers/:id", "POST /api/servers/:id/join", "POST /api/servers/:id/leave", "POST /api/servers/:id/invites", "POST /api/servers/invite/:code/join", "GET /api/servers/:id/members", "POST /api/servers/:id/channels (TEXT or VOICE)", "PATCH /api/servers/:id/channels/:channelId", "DELETE /api/servers/:id/channels/:channelId", "POST /api/servers/:id/members/:userId/mute", "DELETE /api/servers/:id/members/:userId/mute"],
     friends: ["POST /api/friends/request/:userId", "GET /api/friends/requests", "POST /api/friends/accept/:requestId", "POST /api/friends/reject/:requestId", "GET /api/friends", "DELETE /api/friends/:userId"],
     notifications: ["GET /api/notifications", "PATCH /api/notifications/:id/read", "POST /api/notifications/read-all", "DELETE /api/notifications/:id"],
