@@ -86,9 +86,9 @@ Only conversation participants can read or change the shared theme. Changes broa
 
 ## Presence and read receipts
 
-Use Socket.IO `presence:watch` with an array of user IDs (maximum 100); only friends or users sharing a server are authorized. The acknowledgement includes current presence, and updates arrive as `presence:update`. Presence transitions to `OFFLINE` with `lastSeenAt` after the user's last socket disconnects. This in-memory connection count is suitable for a single backend instance; multi-instance deployments should add a shared Socket.IO adapter/presence store (for example Redis).
+Use Socket.IO `presence:watch` with an array of user IDs (maximum 100); only friends or users sharing a server are authorized. The acknowledgement includes current presence, and updates arrive as `presence:update`. `INVISIBLE` is presented as `OFFLINE` to watchers. Call lifecycle events are `call:invite` (acknowledgement returns a `callId`), `call:incoming`, `call:respond` (`{ callId, accepted }`), `call:response`, and `call:end`; the backend verifies channel/server membership before routing invites. Presence transitions to `OFFLINE` with `lastSeenAt` after the user's last socket disconnects. This in-memory connection count is suitable for a single backend instance; multi-instance deployments should add a shared Socket.IO adapter/presence store (for example Redis).
 
-Read receipts use the existing `POST /api/channels/:channelId/read` and `GET /api/channels/:channelId/read-states` endpoints with `channel:read` socket broadcasts. These are last-read cursors (seen-through timestamp), not per-message delivered receipts.
+Read receipts use the existing `POST /api/channels/:channelId/read` and `GET /api/channels/:channelId/read-states` endpoints with `channel:read` socket broadcasts. These are last-read cursors (seen-through timestamp), not per-message delivered receipts. A client can display “Seen” through the returned timestamp for DM participants.
 
 ## Profile media storage note
 
