@@ -176,7 +176,7 @@ io.on("connection", socket => {
     for (const targetId of ids) {
       const [friend, sharedServer] = await Promise.all([
         prisma.friendship.findFirst({ where: { OR: [{ userAId: socket.userId, userBId: targetId }, { userAId: targetId, userBId: socket.userId }] }, select: { id: true } }),
-        prisma.serverMember.findFirst({ where: { userId: socket.userId, server: { members: { some: { userId: targetId } } } }, select: { id: true } })
+        prisma.serverMember.findFirst({ where: { userId: socket.userId, server: { is: { members: { some: { userId: targetId } } } } }, select: { id: true } })
       ]);
       if (friend || sharedServer) {
         socket.join("presence:" + targetId);
@@ -184,7 +184,7 @@ io.on("connection", socket => {
       }
     }
     const states = await prisma.user.findMany({ where: { id: { in: allowed } }, select: { id: true, status: true, lastSeenAt: true, customStatus: true } });
-    ack({ ok: true, presence: states.map(item => ({ userId: item.id, status: item.status, lastSeenAt: item.lastSeenAt, customStatus: item.customStatus })) });
+    ack({ ok: true, presence: states.map(item => ({ userId: item.id, status: item.status === "INVISIBLE" ? "OFFLINE" : item.status, lastSeenAt: item.lastSeenAt, customStatus: item.customStatus })) });
   });
 
 
@@ -218,6 +218,7 @@ io.on("connection", socket => {
         targets = members.map(member => member.userId);
       }
       const caller = await prisma.user.findUnique({ where: { id: socket.userId }, select: { id: true, username: true, displayName: true, avatarUrl: true } });
+      for (const [key, value] of activeCallInvites) if (value.expiresAt < Date.now()) activeCallInvites.delete(key);
       const callId = crypto.randomUUID();
       const invite = { callId, callType, mediaType, channelId: payload.channelId, serverId, caller, createdAt: new Date().toISOString() };
       activeCallInvites.set(callId, { ...invite, callerId: socket.userId, targets, expiresAt: Date.now() + 45000 });
@@ -235,7 +236,7 @@ io.on("connection", socket => {
     if (!invite || invite.expiresAt < Date.now() || !invite.targets.includes(socket.userId)) return ack({ ok: false, error: "Call invitation expired or unavailable" });
     const accepted = payload.accepted === true;
     io.to("user:" + invite.callerId).emit("call:response", { callId: invite.callId, channelId: invite.channelId, userId: socket.userId, accepted });
-    if (accepted) activeCallInvites.delete(invite.callId);
+    
     ack({ ok: true, accepted });
   });
 
@@ -448,9 +449,11 @@ io.on("connection", socket => {
     const remaining = Math.max(0, (activeUserSockets.get(socket.userId) || 1) - 1);
     if (remaining === 0) {
       activeUserSockets.delete(socket.userId);
-      prisma.user.update({ where: { id: socket.userId }, data: { lastSeenAt: new Date(), status: "OFFLINE" } })
-        .then(user => io.to("presence:" + socket.userId).emit("presence:update", { userId: socket.userId, status: "OFFLINE", lastSeenAt: user.lastSeenAt }))
-        .catch(() => {});
+      prisma.user.findUnique({ where: { id: socket.userId }, select: { status: true } }).then(async current => {
+        const status = current?.status === "INVISIBLE" ? "INVISIBLE" : "OFFLINE";
+        const user = await prisma.user.update({ where: { id: socket.userId }, data: { lastSeenAt: new Date(), status } });
+        io.to("presence:" + socket.userId).emit("presence:update", { userId: socket.userId, status: status === "INVISIBLE" ? "OFFLINE" : status, lastSeenAt: user.lastSeenAt });
+      }).catch(() => {});
     } else activeUserSockets.set(socket.userId, remaining);
   });
 });
