@@ -24,7 +24,7 @@ router.post("/dm/:channelId/token", asyncHandler(async (req, res) => {
 
 router.post("/server/:channelId/token", asyncHandler(async (req, res) => {
   const channel = await prisma.channel.findFirst({
-    where: { id: req.params.channelId, type: "VOICE", server: { members: { some: { userId: req.user.id } } } },
+    where: { id: req.params.channelId, type: "VOICE", server: { is: { members: { some: { userId: req.user.id } } } } },
     include: { server: { select: { id: true } } }
   });
   if (!channel) return res.status(404).json({ error: "Voice channel not found or access denied" });
