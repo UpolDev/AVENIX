@@ -122,6 +122,7 @@ model Channel {
   participants ChannelParticipant[]
   readStates ChannelReadState[]
   botReadStates BotChannelReadState[]
+  dmTheme   DmTheme?
   @@index([serverId])
 }
 
@@ -506,4 +507,17 @@ model BotInstallInvite {
   bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
   owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   @@index([expiresAt])
+}
+
+
+model DmTheme {
+  id           String   @id @default(cuid())
+  channelId    String   @unique
+  theme        Json
+  backgroundUrl String?
+  changedById  String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  channel      Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  @@index([updatedAt])
 }
