@@ -151,6 +151,8 @@ io.use(async (socket, next) => {
   } catch { next(new Error("Invalid token")); }
 });
 
+const activeUserSockets = new Map();
+
 function getInstallForTyping(installs, serverId, scope) {
   const install = installs.find(x => x.serverId === serverId);
   return !!install && Array.isArray(install.permissions) && install.permissions.includes(scope);
@@ -158,6 +160,32 @@ function getInstallForTyping(installs, serverId, scope) {
 
 io.on("connection", socket => {
   const joinedVoiceChannels = new Set();
+  activeUserSockets.set(socket.userId, (activeUserSockets.get(socket.userId) || 0) + 1);
+  prisma.user.findUnique({ where: { id: socket.userId }, select: { status: true, lastSeenAt: true } }).then(async user => {
+    if (!user) return;
+    const status = user.status === "OFFLINE" ? "ONLINE" : user.status;
+    if (status !== user.status) await prisma.user.update({ where: { id: socket.userId }, data: { status } });
+    io.to("presence:" + socket.userId).emit("presence:update", { userId: socket.userId, status, lastSeenAt: user.lastSeenAt });
+  }).catch(() => {});
+
+  socket.on("presence:watch", async (requestedIds, acknowledge) => {
+    const ack = typeof acknowledge === "function" ? acknowledge : () => {};
+    const ids = Array.isArray(requestedIds) ? [...new Set(requestedIds.filter(id => typeof id === "string" && id !== socket.userId))].slice(0, 100) : [];
+    const allowed = [];
+    for (const targetId of ids) {
+      const [friend, sharedServer] = await Promise.all([
+        prisma.friendship.findFirst({ where: { OR: [{ userAId: socket.userId, userBId: targetId }, { userAId: targetId, userBId: socket.userId }] }, select: { id: true } }),
+        prisma.serverMember.findFirst({ where: { userId: socket.userId, server: { members: { some: { userId: targetId } } } }, select: { id: true } })
+      ]);
+      if (friend || sharedServer) {
+        socket.join("presence:" + targetId);
+        allowed.push(targetId);
+      }
+    }
+    const states = await prisma.user.findMany({ where: { id: { in: allowed } }, select: { id: true, status: true, lastSeenAt: true, customStatus: true } });
+    ack({ ok: true, presence: states.map(item => ({ userId: item.id, status: item.status, lastSeenAt: item.lastSeenAt, customStatus: item.customStatus })) });
+  });
+
 
   socket.on("server:join", async serverId => {
     if (typeof serverId !== "string") return;
@@ -356,6 +384,13 @@ io.on("connection", socket => {
   socket.on("disconnect", () => {
     for (const channelId of joinedVoiceChannels) socket.to(channelId).emit("voice:participant-left", { channelId, userId: socket.userId });
     joinedVoiceChannels.clear();
+    const remaining = Math.max(0, (activeUserSockets.get(socket.userId) || 1) - 1);
+    if (remaining === 0) {
+      activeUserSockets.delete(socket.userId);
+      prisma.user.update({ where: { id: socket.userId }, data: { lastSeenAt: new Date(), status: "OFFLINE" } })
+        .then(user => io.to("presence:" + socket.userId).emit("presence:update", { userId: socket.userId, status: "OFFLINE", lastSeenAt: user.lastSeenAt }))
+        .catch(() => {});
+    } else activeUserSockets.set(socket.userId, remaining);
   });
 });
 
