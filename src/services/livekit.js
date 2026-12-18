@@ -9,6 +9,8 @@ function createLiveKitToken({ identity, name, room, canPublish = true, metadata 
     error.status = 503;
     throw error;
   }
+  const configuredTtl = Number(process.env.LIVEKIT_TOKEN_TTL_SECONDS || 3600);
+  const ttl = Number.isFinite(configuredTtl) ? Math.min(Math.max(Math.floor(configuredTtl), 60), 3600) : 3600;
   const now = Math.floor(Date.now() / 1000);
   const token = jwt.sign({
     name: String(name || identity).slice(0, 80),
@@ -25,9 +27,9 @@ function createLiveKitToken({ identity, name, room, canPublish = true, metadata 
     algorithm: "HS256",
     issuer: apiKey,
     subject: String(identity),
-    expiresIn: Number(process.env.LIVEKIT_TOKEN_TTL_SECONDS || 3600)
+    expiresIn: ttl
   });
-  return { token, url, room, expiresInSeconds: Number(process.env.LIVEKIT_TOKEN_TTL_SECONDS || 3600) };
+  return { token, url, room, expiresInSeconds: ttl };
 }
 
 module.exports = { createLiveKitToken };
