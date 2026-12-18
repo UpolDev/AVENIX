@@ -37,6 +37,9 @@ type Peer struct {
   done chan struct{}
   writeMu sync.Mutex
   negotiateMu sync.Mutex
+  negotiationPending bool
+  ready bool
+  pendingTracks []*PublishedTrack
 }
 type Room struct { mu sync.RWMutex; peers map[string]*Peer; tracks []*PublishedTrack }
 
@@ -76,14 +79,20 @@ func writeLoop(p *Peer) {
   }
 }
 func negotiate(p *Peer) {
-  p.negotiateMu.Lock(); defer p.negotiateMu.Unlock()
+  p.negotiateMu.Lock()
+  if !p.negotiationPending || p.pc.SignalingState()!=webrtc.SignalingStateStable { p.negotiateMu.Unlock(); return }
+  p.negotiationPending=false
   offer,err := p.pc.CreateOffer(nil)
-  if err != nil { send(p,Signal{Type:"error",Error:err.Error()}); return }
-  if err=p.pc.SetLocalDescription(offer); err != nil { send(p,Signal{Type:"error",Error:err.Error()}); return }
+  if err == nil { err=p.pc.SetLocalDescription(offer) }
+  if err != nil { p.negotiationPending=true; p.negotiateMu.Unlock(); send(p,Signal{Type:"error",Error:err.Error()}); return }
+  p.negotiateMu.Unlock()
   send(p,Signal{Type:"offer",SDP:offer.SDP})
 }
 func attachTrack(target *Peer, track *PublishedTrack) {
-  if _,err:=target.pc.AddTrack(track.local); err != nil { log.Printf("attach RTP track: %v",err); return }
+  target.negotiateMu.Lock()
+  if _,err:=target.pc.AddTrack(track.local); err != nil { target.negotiateMu.Unlock(); log.Printf("attach RTP track: %v",err); return }
+  target.negotiationPending=true
+  target.negotiateMu.Unlock()
   go negotiate(target)
 }
 func publishTrack(source *Peer, remote *webrtc.TrackRemote) {
@@ -93,7 +102,10 @@ func publishTrack(source *Peer, remote *webrtc.TrackRemote) {
   source.room.mu.Lock()
   source.room.tracks=append(source.room.tracks,published)
   targets:=make([]*Peer,0,len(source.room.peers))
-  for _,p:=range source.room.peers { if p.id!=source.id { targets=append(targets,p) } }
+  for _,p:=range source.room.peers {
+    if p.id==source.id { continue }
+    if p.ready { targets=append(targets,p) } else { p.pendingTracks=append(p.pendingTracks,published) }
+  }
   source.room.mu.Unlock()
   for _,target:=range targets { attachTrack(target,published) }
   for {
@@ -128,7 +140,6 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
   room.mu.Lock()
   if _,exists:=room.peers[peer.id]; exists { room.mu.Unlock(); _=pc.Close(); _=conn.Close(); return }
   room.peers[peer.id]=peer
-  existing:=append([]*PublishedTrack(nil),room.tracks...)
   room.mu.Unlock()
   go writeLoop(peer)
   initialOffer := true
@@ -151,6 +162,10 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
       if msg.SDP=="" { send(peer,Signal{Type:"error",Error:"SDP offer is required"}); continue }
       if err:=pc.SetRemoteDescription(webrtc.SessionDescription{Type:webrtc.SDPTypeOffer,SDP:msg.SDP}); err!=nil { send(peer,Signal{Type:"error",Error:err.Error()}); continue }
       if initialOffer {
+        room.mu.Lock()
+        existing:=append([]*PublishedTrack(nil),room.tracks...)
+        peer.pendingTracks=nil
+        room.mu.Unlock()
         for _,track:=range existing {
           if track.sourceID!=peer.id {
             if _,addErr:=pc.AddTrack(track.local); addErr!=nil { log.Printf("attach existing RTP track: %v",addErr) }
@@ -162,8 +177,22 @@ func handlePeer(w http.ResponseWriter,r *http.Request) {
       if err==nil { err=pc.SetLocalDescription(answer) }
       if err!=nil { send(peer,Signal{Type:"error",Error:err.Error()}); continue }
       send(peer,Signal{Type:"answer",SDP:answer.SDP})
+      if !peer.ready {
+        room.mu.Lock()
+        peer.ready=true
+        pending:=append([]*PublishedTrack(nil),peer.pendingTracks...)
+        peer.pendingTracks=nil
+        room.mu.Unlock()
+        for _,track:=range pending { attachTrack(peer,track) }
+      }
     case "answer":
-      if msg.SDP!="" { if err:=pc.SetRemoteDescription(webrtc.SessionDescription{Type:webrtc.SDPTypeAnswer,SDP:msg.SDP}); err!=nil { send(peer,Signal{Type:"error",Error:err.Error()}) } }
+      if msg.SDP!="" {
+        if err:=pc.SetRemoteDescription(webrtc.SessionDescription{Type:webrtc.SDPTypeAnswer,SDP:msg.SDP}); err!=nil {
+          send(peer,Signal{Type:"error",Error:err.Error()})
+        } else {
+          go negotiate(peer)
+        }
+      }
     case "ice":
       if msg.Candidate!=nil { if err:=pc.AddICECandidate(*msg.Candidate); err!=nil { send(peer,Signal{Type:"error",Error:err.Error()}) } }
     default:
