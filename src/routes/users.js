@@ -17,6 +17,7 @@ router.patch("/me", asyncHandler(async (req, res) => {
     where: { id: req.user.id }, data,
     select: { id: true, username: true, displayName: true, bio: true, avatarUrl: true, bannerUrl: true, customStatus: true, status: true }
   });
+  if (req.app.get("io")) req.app.get("io").to("presence:" + user.id).emit("presence:update", { userId: user.id, status: user.status === "INVISIBLE" ? "OFFLINE" : user.status, customStatus: user.customStatus, avatarUrl: user.avatarUrl, displayName: user.displayName });
   res.json({ user });
 }));
 

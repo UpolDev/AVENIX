@@ -151,6 +151,9 @@ io.use(async (socket, next) => {
   } catch { next(new Error("Invalid token")); }
 });
 
+const activeUserSockets = new Map();
+const activeCallInvites = new Map();
+
 function getInstallForTyping(installs, serverId, scope) {
   const install = installs.find(x => x.serverId === serverId);
   return !!install && Array.isArray(install.permissions) && install.permissions.includes(scope);
@@ -158,6 +161,93 @@ function getInstallForTyping(installs, serverId, scope) {
 
 io.on("connection", socket => {
   const joinedVoiceChannels = new Set();
+  activeUserSockets.set(socket.userId, (activeUserSockets.get(socket.userId) || 0) + 1);
+  prisma.user.findUnique({ where: { id: socket.userId }, select: { status: true, lastSeenAt: true } }).then(async user => {
+    if (!user) return;
+    const status = user.status === "OFFLINE" ? "ONLINE" : user.status;
+    if (status !== user.status) await prisma.user.update({ where: { id: socket.userId }, data: { status } });
+    io.to("presence:" + socket.userId).emit("presence:update", { userId: socket.userId, status: status === "INVISIBLE" ? "OFFLINE" : status, lastSeenAt: user.lastSeenAt });
+  }).catch(() => {});
+
+  socket.on("presence:watch", async (requestedIds, acknowledge) => {
+    const ack = typeof acknowledge === "function" ? acknowledge : () => {};
+    const ids = Array.isArray(requestedIds) ? [...new Set(requestedIds.filter(id => typeof id === "string" && id !== socket.userId))].slice(0, 100) : [];
+    const allowed = [];
+    for (const targetId of ids) {
+      const [friend, sharedServer] = await Promise.all([
+        prisma.friendship.findFirst({ where: { OR: [{ userAId: socket.userId, userBId: targetId }, { userAId: targetId, userBId: socket.userId }] }, select: { id: true } }),
+        prisma.serverMember.findFirst({ where: { userId: socket.userId, server: { is: { members: { some: { userId: targetId } } } } }, select: { id: true } })
+      ]);
+      if (friend || sharedServer) {
+        socket.join("presence:" + targetId);
+        allowed.push(targetId);
+      }
+    }
+    const states = await prisma.user.findMany({ where: { id: { in: allowed } }, select: { id: true, status: true, lastSeenAt: true, customStatus: true } });
+    ack({ ok: true, presence: states.map(item => ({ userId: item.id, status: item.status === "INVISIBLE" ? "OFFLINE" : item.status, lastSeenAt: item.lastSeenAt, customStatus: item.customStatus })) });
+  });
+
+
+  socket.on("call:invite", async (payload, acknowledge) => {
+    const ack = typeof acknowledge === "function" ? acknowledge : () => {};
+    try {
+      if (!payload || typeof payload.channelId !== "string") return ack({ ok: false, error: "channelId is required" });
+      const callType = payload.callType === "SERVER" ? "SERVER" : "DM";
+      const mediaType = payload.mediaType === "VIDEO" ? "VIDEO" : "AUDIO";
+      let targets = [];
+      let serverId = null;
+      if (callType === "DM") {
+        const channel = await prisma.channel.findFirst({
+          where: { id: payload.channelId, type: { in: ["DM", "GROUP_DM"] }, participants: { some: { userId: socket.userId } } },
+          include: { participants: { select: { userId: true } } }
+        });
+        if (!channel) return ack({ ok: false, error: "DM conversation not found" });
+        targets = channel.participants.map(p => p.userId).filter(id => id !== socket.userId);
+        const blocked = targets.length ? await prisma.userBlock.findFirst({ where: { OR: targets.flatMap(userId => [
+          { blockerId: socket.userId, blockedId: userId }, { blockerId: userId, blockedId: socket.userId }
+        ]) }, select: { id: true } }) : null;
+        if (blocked) return ack({ ok: false, error: "Conversation unavailable" });
+      } else {
+        const channel = await prisma.channel.findFirst({
+          where: { id: payload.channelId, type: "VOICE", server: { is: { members: { some: { userId: socket.userId } } } } },
+          select: { id: true, serverId: true }
+        });
+        if (!channel) return ack({ ok: false, error: "Voice channel access denied" });
+        serverId = channel.serverId;
+        const members = await prisma.serverMember.findMany({ where: { serverId, userId: { not: socket.userId } }, select: { userId: true } });
+        targets = members.map(member => member.userId);
+      }
+      const caller = await prisma.user.findUnique({ where: { id: socket.userId }, select: { id: true, username: true, displayName: true, avatarUrl: true } });
+      for (const [key, value] of activeCallInvites) if (value.expiresAt < Date.now()) activeCallInvites.delete(key);
+      const callId = crypto.randomUUID();
+      const invite = { callId, callType, mediaType, channelId: payload.channelId, serverId, caller, createdAt: new Date().toISOString() };
+      activeCallInvites.set(callId, { ...invite, callerId: socket.userId, targets, expiresAt: Date.now() + 45000 });
+      for (const targetId of targets) io.to("user:" + targetId).emit("call:incoming", invite);
+      ack({ ok: true, invite });
+    } catch (error) {
+      console.error("call:invite error", error);
+      ack({ ok: false, error: "Unable to start call invitation" });
+    }
+  });
+
+  socket.on("call:respond", async (payload, acknowledge) => {
+    const ack = typeof acknowledge === "function" ? acknowledge : () => {};
+    const invite = payload && typeof payload.callId === "string" ? activeCallInvites.get(payload.callId) : null;
+    if (!invite || invite.expiresAt < Date.now() || !invite.targets.includes(socket.userId)) return ack({ ok: false, error: "Call invitation expired or unavailable" });
+    const accepted = payload.accepted === true;
+    io.to("user:" + invite.callerId).emit("call:response", { callId: invite.callId, channelId: invite.channelId, userId: socket.userId, accepted });
+    
+    ack({ ok: true, accepted });
+  });
+
+  socket.on("call:end", payload => {
+    const invite = payload && typeof payload.callId === "string" ? activeCallInvites.get(payload.callId) : null;
+    if (!invite || (invite.callerId !== socket.userId && !invite.targets.includes(socket.userId))) return;
+    activeCallInvites.delete(invite.callId);
+    const ended = { callId: invite.callId, channelId: invite.channelId, endedBy: socket.userId };
+    io.to("user:" + invite.callerId).emit("call:ended", ended);
+    for (const targetId of invite.targets) io.to("user:" + targetId).emit("call:ended", ended);
+  });
 
   socket.on("server:join", async serverId => {
     if (typeof serverId !== "string") return;
@@ -356,6 +446,15 @@ io.on("connection", socket => {
   socket.on("disconnect", () => {
     for (const channelId of joinedVoiceChannels) socket.to(channelId).emit("voice:participant-left", { channelId, userId: socket.userId });
     joinedVoiceChannels.clear();
+    const remaining = Math.max(0, (activeUserSockets.get(socket.userId) || 1) - 1);
+    if (remaining === 0) {
+      activeUserSockets.delete(socket.userId);
+      prisma.user.findUnique({ where: { id: socket.userId }, select: { status: true } }).then(async current => {
+        const status = current?.status === "INVISIBLE" ? "INVISIBLE" : "OFFLINE";
+        const user = await prisma.user.update({ where: { id: socket.userId }, data: { lastSeenAt: new Date(), status } });
+        io.to("presence:" + socket.userId).emit("presence:update", { userId: socket.userId, status: status === "INVISIBLE" ? "OFFLINE" : status, lastSeenAt: user.lastSeenAt });
+      }).catch(() => {});
+    } else activeUserSockets.set(socket.userId, remaining);
   });
 });
 

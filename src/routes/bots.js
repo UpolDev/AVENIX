@@ -4,6 +4,7 @@ const prisma = require("../config/prisma");
 const { auth } = require("../middleware/auth");
 const { botAuth } = require("../middleware/botAuth");
 const asyncHandler = require("../utils/asyncHandler");
+const { createAvenixSfuToken } = require("../services/avenixSfu");
 router.use((req, res, next) => req.path.startsWith("/v1") ? next() : auth(req, res, next));
 const allowedPermissions = new Set(["VIEW_SERVER", "VIEW_CHANNELS", "VIEW_MEMBERS", "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_MESSAGES", "MANAGE_CHANNELS", "MODERATE_MEMBERS", "REACT_MESSAGES", "JOIN_VOICE", "STREAM", "CREATE_SERVER", "ADD_MEMBERS", "KICK_MEMBERS", "BUMP_MESSAGES"]);
 
@@ -37,7 +38,7 @@ router.get("/developer-docs", (_req, res) => res.json({
     channels: ["POST /servers/:serverId/channels", "PATCH /servers/:serverId/channels/:channelId", "DELETE /servers/:serverId/channels/:channelId"],
     moderation: ["POST /servers/:serverId/members/:userId/mute", "POST /servers/:serverId/members/:userId", "DELETE /servers/:serverId/members/:userId", "DELETE /servers/:serverId/channels/:channelId/messages/:messageId"],
     serverManagement: ["POST /servers (requires CREATE_SERVER; creates server for bot owner)", "POST /servers/:serverId/members/:userId (requires ADD_MEMBERS)", "DELETE /servers/:serverId/members/:userId (requires KICK_MEMBERS)"],
-    socket: "Connect to Socket.IO namespace /bot with auth.token. Emit typing:start and typing:stop with {serverId,channelId} when SEND_MESSAGES is granted; listen for typing events from users and other installed bots.  Listen for bot:ready and bot:ping/bot:pong. For voice signaling, emit voice:join {serverId,channelId}, voice:signal {serverId,channelId,targetSocketId,signal}, voice:leave {serverId,channelId}. For stream signaling emit stream:start {serverId,channelId}, stream:signal {serverId,channelId,targetSocketId,signal}, stream:stop {serverId,channelId}. These are signaling events only; actual audio/video needs a WebRTC client and TURN/SFU media infrastructure."
+    socket: "Connect to Socket.IO namespace /bot with auth.token. Emit typing:start and typing:stop with {serverId,channelId} when SEND_MESSAGES is granted; listen for typing events from users and other installed bots.  Listen for bot:ready and bot:ping/bot:pong. For bot media participation, request POST /servers/:serverId/voice/:channelId/token (requires JOIN_VOICE; STREAM enables publishing), then connect to the returned AVENIX SFU signalingUrl using a WebRTC client. Audio/video packets are forwarded by the AVENIX SFU, not Socket.IO. The older voice:join / voice:signal and stream:* socket events remain signaling-only compatibility events; they do not carry audio/video."
   },
   examples: {
     sendMessage: "curl -X POST BASE_URL/servers/SERVER_ID/channels/CHANNEL_ID/messages -H 'Authorization: Bot avenix_bot-token--TOKEN' -H 'Content-Type: application/json' -d '{\"content\":\"Hello from AVENIX bot\",\"attachments\":[{\"url\":\"https://cdn.example.com/file.webp\",\"name\":\"file.webp\",\"mimeType\":\"image/webp\",\"type\":\"image\"}]}'",
@@ -123,6 +124,16 @@ async function requireScope(req, res, serverId, scope) {
   if (!scopes.includes(scope)) { res.status(403).json({ error: "Missing bot permission", required: scope }); return null; }
   return install;
 }
+api.post("/servers/:serverId/voice/:channelId/token", asyncHandler(async (req, res) => {
+  const install = await requireScope(req, res, req.params.serverId, "JOIN_VOICE");
+  if (!install) return;
+  const channel = await prisma.channel.findFirst({ where: { id: req.params.channelId, serverId: req.params.serverId, type: "VOICE" }, select: { id: true } });
+  if (!channel) return res.status(404).json({ error: "Voice channel not found" });
+  const permissions = Array.isArray(install.permissions) ? install.permissions : [];
+  const room = "avenix-server-" + channel.id;
+  const result = createAvenixSfuToken({ identity: "bot:" + req.bot.id, name: req.bot.name, room, canPublish: permissions.includes("STREAM"), metadata: { type: "BOT", botId: req.bot.id, serverId: req.params.serverId, channelId: channel.id } });
+  res.json({ callType: "SERVER_BOT", canPublish: permissions.includes("STREAM"), ...result });
+}));
 api.get("/me", (req, res) => res.json({ bot: safeBot(req.bot), botId: req.bot.id, docsUrl: "/api/bots/developer-docs" }));
 api.get("/servers", (req, res) => res.json({ servers: req.bot.installs.map(x => ({ id: x.serverId, permissions: x.permissions })) }));
 api.get("/servers/:serverId", asyncHandler(async (req, res) => {

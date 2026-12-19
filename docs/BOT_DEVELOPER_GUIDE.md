@@ -40,8 +40,8 @@ Use the real AVENIX `serverId`, `channelId`, `messageId`, and target `userId` in
 | MODERATE_MEMBERS | Mute members |
 | ADD_MEMBERS | Add an existing AVENIX user by UID |
 | KICK_MEMBERS | Remove a member by UID |
-| JOIN_VOICE | Join voice-channel signaling |
-| STREAM | Start/stop stream signaling |
+| JOIN_VOICE | Join a voice channel through the AVENIX SFU |
+| STREAM | Publish bot media to a voice channel |
 | CREATE_SERVER | Create a server owned by the bot owner |
 
 Grant only the permissions the bot actually needs. A bot can edit and unsend only its own messages with `SEND_MESSAGES`; deleting another author's message and pin/unpin require `MANAGE_MESSAGES`; bumping requires `BUMP_MESSAGES`. Server/member management is permission-gated; the server owner cannot be kicked.
@@ -181,7 +181,14 @@ With READ_MESSAGES permission the bot receives server message events and can use
 - `voice:leave` with `{ serverId, channelId }`
 - `stream:start`, `stream:signal`, and `stream:stop` with server/channel identifiers
 
-After a bot joins a specific voice channel, the backend relays that channel’s user signaling to the bot and bot signaling back to AVENIX clients. Stream signaling is similarly scoped to the joined channel. The current backend relays signaling events only. It does not itself capture, encode, or transport microphone/camera media. A real bot voice client needs WebRTC plus TURN; scalable live streaming needs an SFU/media server and client-side integration. This is not a finished audio/video streaming engine.
+A bot with JOIN_VOICE can request a room-scoped media token:
+
+```bash
+curl -X POST "$BASE_URL/api/bots/v1/servers/$SERVER_ID/voice/VOICE_CHANNEL_ID/token" \
+  -H "Authorization: Bot $BOT_TOKEN"
+```
+
+The response contains `signalingUrl`, `token`, `room`, and `canPublish`. Connect to that WebSocket signaling URL using a WebRTC client, exchange SDP offers/answers and ICE candidates, and attach microphone/camera tracks only when the bot has STREAM permission. The AVENIX Go/Pion SFU forwards WebRTC media; Socket.IO voice events remain legacy signaling compatibility events and do not carry media packets. The Android app and bot runtime must implement the WebRTC client side.
 
 ## 6. Install UI contract
 
